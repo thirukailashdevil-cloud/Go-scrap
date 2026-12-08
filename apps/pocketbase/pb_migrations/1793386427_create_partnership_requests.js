@@ -1,0 +1,6 @@
+migrate((app) => {
+ let c; try { c = app.findCollectionByNameOrId('partnership_requests'); } catch (_) {
+ c = new Collection({ name: 'partnership_requests', type: 'base', listRule: null, viewRule: null, createRule: '', updateRule: null, deleteRule: null, fields: [
+ {name:'name',type:'text',required:true,max:150}, {name:'organization',type:'text',required:true,max:250}, {name:'phone',type:'text',required:true,max:30}, {name:'email',type:'email',required:true}, {name:'role',type:'select',values:['Community association','Vendor / business'],required:true,maxSelect:1}, {name:'service',type:'select',values:['Community onboarding','Awareness campaign','Bulk scrap collection','Vendor partnership'],required:true,maxSelect:1}, {name:'preferred_date',type:'text',required:true,max:10,pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}, {name:'time_window',type:'select',values:['Morning: 9am–12pm','Afternoon: 12pm–4pm','Evening: 4pm–7pm'],required:true,maxSelect:1}, {name:'notes',type:'text',max:2000}, {name:'consent',type:'bool',required:true}, {name:'created',type:'autodate',onCreate:true,onUpdate:false}, {name:'updated',type:'autodate',onCreate:true,onUpdate:true}
+ ]}); app.save(c); }
+}, (app) => {const c=app.findCollectionByNameOrId('partnership_requests'); app.delete(c);});

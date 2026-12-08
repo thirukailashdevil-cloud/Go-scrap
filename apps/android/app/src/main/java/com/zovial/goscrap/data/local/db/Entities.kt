@@ -1,0 +1,82 @@
+﻿package com.zovial.goscrap.data.local.db
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "cached_users")
+data class CachedUserEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val avatarUrl: String,
+    val city: String,
+    val isOnline: Boolean,
+    val lastSeen: String,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "pickups")
+data class PickupEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val materialsCsv: String,
+    val address: String,
+    val city: String,
+    val phone: String,
+    val preferredDate: String,
+    val timeWindow: String,
+    val notes: String,
+    val photoUrl: String,
+    val status: String,
+    val syncPending: Boolean,
+    val createdAt: String,
+)
+
+@Entity(tableName = "conversations")
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val peerId: String,
+    val peerName: String,
+    val peerAvatarUrl: String,
+    val peerOnline: Boolean,
+    val peerLastSeen: String,
+    val lastMessage: String,
+    val lastMessageAt: String,
+    val unreadCount: Int,
+    val isPeerTyping: Boolean,
+    val isParticipantA: Boolean,
+    val isBlocked: Boolean,
+)
+
+@Entity(
+    tableName = "messages",
+    indices = [
+        Index(value = ["conversationId", "createdMillis"]),
+        Index(value = ["clientMsgId"], unique = true),
+    ],
+)
+data class MessageEntity(
+    @PrimaryKey val clientMsgId: String,
+    val serverId: String?,
+    val conversationId: String,
+    val senderId: String,
+    val body: String,
+    val attachmentUrl: String,
+    val localAttachmentUri: String?,
+    val replyToServerId: String?,
+    val replyPreview: String?,
+    val status: String, // PENDING, SENDING, SENT, DELIVERED, READ, FAILED
+    val createdIso: String,
+    val createdMillis: Long,
+)
+
+@Entity(tableName = "notifications")
+data class NotificationEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val body: String,
+    val type: String,
+    val referenceId: String,
+    val isRead: Boolean,
+    val createdIso: String,
+)

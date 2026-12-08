@@ -1,0 +1,5 @@
+﻿-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keep class com.zovial.goscrap.data.remote.dto.** { *; }
+-keepclassmembers class com.zovial.goscrap.data.remote.dto.** { *; }
+-dontwarn kotlinx.serialization.**

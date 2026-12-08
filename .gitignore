@@ -1,0 +1,42 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+apps/**/.env
+apps/**/.env.*
+!apps/**/.env.example
+
+# PocketBase data, backups & exports
+apps/pocketbase/pb_data/
+apps/pocketbase/.backups/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Node / Web / NestJS
+node_modules/
+dist/
+build/
+coverage/
+.react-router/
+apps/api/uploads/
+
+# Android / Gradle / Signing keys
+apps/android/.gradle/
+apps/android/.kotlin/
+apps/android/build/
+apps/android/app/build/
+apps/android/app/release/
+apps/android/local.properties
+apps/android/.idea/
+*.apk
+*.aab
+*.jks
+*.keystore
+google-services.json
+
+# OS / Logs
+.DS_Store
+Thumbs.db
+*.log

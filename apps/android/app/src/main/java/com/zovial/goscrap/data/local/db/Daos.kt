@@ -1,0 +1,103 @@
+﻿package com.zovial.goscrap.data.local.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface UserDao {
+    @Query("SELECT * FROM cached_users ORDER BY name ASC")
+    fun observeAll(): Flow<List<CachedUserEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(users: List<CachedUserEntity>)
+
+    @Query("DELETE FROM cached_users")
+    suspend fun clear()
+}
+
+@Dao
+interface PickupDao {
+    @Query("SELECT * FROM pickups WHERE userId = :userId ORDER BY createdAt DESC")
+    fun observeForUser(userId: String): Flow<List<PickupEntity>>
+
+    @Query("SELECT * FROM pickups WHERE syncPending = 1")
+    suspend fun getPendingSync(): List<PickupEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pickup: PickupEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(pickups: List<PickupEntity>)
+
+    @Query("DELETE FROM pickups WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM pickups")
+    suspend fun clear()
+}
+
+@Dao
+interface ConversationDao {
+    @Query("SELECT * FROM conversations ORDER BY lastMessageAt DESC")
+    fun observeAll(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    fun observeById(id: String): Flow<ConversationEntity?>
+
+    @Query("SELECT SUM(unreadCount) FROM conversations")
+    fun observeTotalUnread(): Flow<Int?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(conversations: List<ConversationEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(conversation: ConversationEntity)
+
+    @Query("DELETE FROM conversations")
+    suspend fun clear()
+}
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdMillis ASC")
+    fun observeConversation(conversationId: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE status IN ('PENDING', 'FAILED') ORDER BY createdMillis ASC")
+    suspend fun getUnsentMessages(): List<MessageEntity>
+
+    @Query("SELECT * FROM messages WHERE serverId = :serverId LIMIT 1")
+    suspend fun findByServerId(serverId: String): MessageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(message: MessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(messages: List<MessageEntity>)
+
+    @Query("UPDATE messages SET status = :status WHERE clientMsgId = :clientMsgId")
+    suspend fun updateStatus(clientMsgId: String, status: String)
+
+    @Query("DELETE FROM messages")
+    suspend fun clear()
+}
+
+@Dao
+interface NotificationDao {
+    @Query("SELECT * FROM notifications ORDER BY createdIso DESC")
+    fun observeAll(): Flow<List<NotificationEntity>>
+
+    @Query("SELECT COUNT(*) FROM notifications WHERE isRead = 0")
+    fun observeUnreadCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<NotificationEntity>)
+
+    @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
+    suspend fun markRead(id: String)
+
+    @Query("DELETE FROM notifications")
+    suspend fun clear()
+}
