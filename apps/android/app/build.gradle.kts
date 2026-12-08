@@ -17,7 +17,6 @@ android {
         versionName = "1.0.0"
 
         buildConfigField("String", "POCKETBASE_BASE_URL", "\"https://zovial.in/hcgi/platform/\"")
-        buildConfigField("String", "WEBSITE_URL", "\"https://zovial.in\"")
         buildConfigField("String", "SUPPORT_EMAIL", "\"zovialprivatelimited@gmail.com\"")
         buildConfigField("String", "CONTACT_PHONE", "\"+917092629836\"")
         buildConfigField("String", "PICKUP_HOTLINE", "\"+917092616326\"")

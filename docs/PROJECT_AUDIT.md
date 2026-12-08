@@ -10,7 +10,7 @@
 
 | Workspace Component | Location | Current State | Action Plan |
 |---|---|---|---|
-| Public Website | `apps/web` | React 19 + React Router 8 SSR marketing site (`zovial.in`) | **Out of scope** — keep untouched. |
+| Legacy Website (`apps/web`) | Removed | React 19 SSR site (`apps/web`, `bun.lock`, `knip.json`, `HOW-TO-RUN.md`, root `package.json`) removed on 2026-12-08 | **Removed** — pure native Android + backend project. |
 | Legacy BaaS | `apps/pocketbase` | PocketBase `0.40.4` + SQLite (`pb_data/data.db`), backup at `apps/pocketbase/.backups/pb_data_20261205_2245` | **Preserve** for controlled migration & rollback until PostgreSQL cutover is verified. |
 | Mobile App | `apps/android` | Native Kotlin + Jetpack Compose (`com.zovial.goscrap` / `com.emergent.scrapifypickup.j88y76.dev`), Room, DataStore, WorkManager, Retrofit/OkHttp, Coil, FCM | **Upgrade** to Clean Architecture + Hilt + 3-role navigation (`Customer`, `Pickup Agent`, `Admin`) + NestJS REST + Socket.IO client. |
 

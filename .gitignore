@@ -14,12 +14,11 @@ apps/pocketbase/.backups/
 *.db-wal
 *.sqlite
 
-# Node / Web / NestJS
+# Node / NestJS
 node_modules/
 dist/
 build/
 coverage/
-.react-router/
 apps/api/uploads/
 
 # Android / Gradle / Signing keys
