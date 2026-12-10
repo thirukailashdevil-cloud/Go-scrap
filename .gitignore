@@ -5,6 +5,8 @@
 apps/**/.env
 apps/**/.env.*
 !apps/**/.env.example
+apps/api/*service-account*.json
+apps/api/*firebase-adminsdk*.json
 
 # PocketBase data, backups & exports
 apps/pocketbase/pb_data/

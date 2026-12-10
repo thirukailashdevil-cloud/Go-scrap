@@ -1,9 +1,10 @@
-﻿package com.zovial.goscrap.core.util
+package com.zovial.goscrap.core.util
 
 import android.content.Context
 import android.net.Uri
-import com.zovial.goscrap.BuildConfig
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -18,31 +19,25 @@ import java.time.format.DateTimeFormatter
 object PbHelpers {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun fileUrl(collectionIdOrName: String, recordId: String, filename: String): String {
-        if (filename.isBlank() || recordId.isBlank()) return ""
-        val col = collectionIdOrName.ifBlank { "_pb_users_auth_" }
-        return "${BuildConfig.POCKETBASE_BASE_URL}api/files/$col/$recordId/$filename"
-    }
-
     fun parseErrorMessage(error: Throwable, fallback: String = "Request failed"): String {
         if (error is HttpException) {
             val raw = error.response()?.errorBody()?.string().orEmpty()
-            if (error.code() == 404) {
-                return "Backend collection not deployed yet on zovial.in (HTTP 404)."
-            }
             if (raw.isNotBlank()) {
                 runCatching {
                     val obj = json.parseToJsonElement(raw).jsonObject
-                    val dataObj = obj["data"]?.jsonObject
-                    if (dataObj != null && dataObj.isNotEmpty()) {
-                        val firstField = dataObj.entries.first()
-                        val fieldMsg = firstField.value.jsonObject["message"]?.jsonPrimitive?.content
-                        if (!fieldMsg.isNullOrBlank()) {
-                            return "${firstField.key}: $fieldMsg"
+                    val msgEl = obj["message"]
+                    when (msgEl) {
+                        is JsonArray -> {
+                            val joined = msgEl.mapNotNull { (it as? JsonPrimitive)?.content }.joinToString("; ")
+                            if (joined.isNotBlank()) return joined
                         }
+                        is JsonPrimitive -> {
+                            if (msgEl.content.isNotBlank()) return msgEl.content
+                        }
+                        else -> Unit
                     }
-                    val msg = obj["message"]?.jsonPrimitive?.content
-                    if (!msg.isNullOrBlank()) return msg
+                    val err = obj["error"]?.jsonPrimitive?.content
+                    if (!err.isNullOrBlank()) return err
                 }
             }
             return "Server error (${error.code()})"
@@ -50,24 +45,24 @@ object PbHelpers {
         return error.message?.takeIf { it.isNotBlank() } ?: fallback
     }
 
-    fun parseTimestampMillis(pbTimestamp: String): Long {
-        if (pbTimestamp.isBlank()) return System.currentTimeMillis()
-        val normalized = pbTimestamp.replace(" ", "T")
+    fun parseTimestampMillis(isoTimestamp: String): Long {
+        if (isoTimestamp.isBlank()) return System.currentTimeMillis()
+        val normalized = isoTimestamp.replace(" ", "T")
         return runCatching { Instant.parse(normalized).toEpochMilli() }
             .recoverCatching { OffsetDateTime.parse(normalized).toInstant().toEpochMilli() }
             .getOrElse { System.currentTimeMillis() }
     }
 
-    fun formatShortTime(pbTimestamp: String): String {
-        if (pbTimestamp.isBlank()) return ""
-        val millis = parseTimestampMillis(pbTimestamp)
+    fun formatShortTime(isoTimestamp: String): String {
+        if (isoTimestamp.isBlank()) return ""
+        val millis = parseTimestampMillis(isoTimestamp)
         val dt = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
         return dt.format(DateTimeFormatter.ofPattern("hh:mm a"))
     }
 
-    fun formatDateLabel(pbTimestamp: String): String {
-        if (pbTimestamp.isBlank()) return ""
-        val millis = parseTimestampMillis(pbTimestamp)
+    fun formatDateLabel(isoTimestamp: String): String {
+        if (isoTimestamp.isBlank()) return ""
+        val millis = parseTimestampMillis(isoTimestamp)
         val dt = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
         return dt.format(DateTimeFormatter.ofPattern("dd MMM, hh:mm a"))
     }
@@ -75,7 +70,7 @@ object PbHelpers {
     fun uriToMultipart(
         context: Context,
         uri: Uri,
-        partName: String,
+        partName: String = "file",
         defaultFileName: String = "upload.jpg",
     ): MultipartBody.Part? {
         val resolver = context.contentResolver

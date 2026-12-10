@@ -1,356 +1,229 @@
-﻿package com.zovial.goscrap.data.repository
+package com.zovial.goscrap.data.repository
 
 import android.content.Context
 import android.net.Uri
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.SessionStore
 import com.zovial.goscrap.data.local.db.ConversationEntity
 import com.zovial.goscrap.data.local.db.GoScrapDatabase
 import com.zovial.goscrap.data.local.db.MessageEntity
-import com.zovial.goscrap.data.remote.PocketBaseApi
-import com.zovial.goscrap.data.remote.RealtimeEvent
-import com.zovial.goscrap.data.remote.RealtimeSseClient
-import com.zovial.goscrap.data.remote.dto.*
-import com.zovial.goscrap.worker.MessageSyncWorker
+import com.zovial.goscrap.data.remote.GoScrapApi
+import com.zovial.goscrap.data.remote.SocketIoChatClient
+import com.zovial.goscrap.data.remote.dto.ChatConversationDto
+import com.zovial.goscrap.data.remote.dto.ChatMessageDto
+import com.zovial.goscrap.data.remote.dto.CreateConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
-import retrofit2.HttpException
-import java.time.Instant
 import java.util.UUID
 
 class ChatRepository(
     private val context: Context,
-    private val api: PocketBaseApi,
+    private val api: GoScrapApi,
     private val db: GoScrapDatabase,
     private val sessionStore: SessionStore,
-    private val sseClient: RealtimeSseClient,
-    private val json: Json,
+    private val socketClient: SocketIoChatClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var blockedUserIds: Map<String, String> = emptyMap() // blockedUserId -> blockRecordId
+
+    val isSocketConnected: StateFlow<Boolean> = socketClient.isConnected
 
     init {
         scope.launch {
-            sseClient.events.collect { event ->
-                if (event is RealtimeEvent.RecordChanged) {
-                    handleRealtimeEvent(event)
-                }
+            socketClient.incomingMessages.collect { msg ->
+                upsertMessageFromServer(msg)
+                refreshConversations()
+            }
+        }
+        scope.launch {
+            socketClient.readEvents.collect {
+                refreshConversations()
             }
         }
     }
 
     fun observeConversations(): Flow<List<ConversationEntity>> = db.conversationDao().observeAll()
 
-    fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
-        db.conversationDao().observeById(conversationId)
-
-    fun observeTotalUnread(): Flow<Int> = db.conversationDao().observeTotalUnread().map { it ?: 0 }
+    fun observeConversation(id: String): Flow<ConversationEntity?> = db.conversationDao().observeById(id)
 
     fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
         db.messageDao().observeConversation(conversationId)
 
-    suspend fun refreshConversations(): Result<Unit> = runCatching {
-        val session = sessionStore.current()
-        if (!session.isLoggedIn) return@runCatching
-        val blocksResp = runCatching { api.listBlocks() }.getOrNull()
-        blockedUserIds = blocksResp?.items?.associate { it.blocked to it.id }.orEmpty()
+    fun observeTotalUnread(): Flow<Int> = db.conversationDao().observeTotalUnread().map { it ?: 0 }
 
-        val resp = api.listConversations(page = 1, perPage = 40)
-        val entities = resp.items.map { it.toEntity(session.userId) }
+    fun startRealtime() {
+        val token = sessionStore.fastToken()
+        if (token.isNotBlank()) {
+            socketClient.connect(token)
+        }
+    }
+
+    fun stopRealtime() {
+        socketClient.disconnect()
+    }
+
+    suspend fun refreshConversations(): Result<List<ChatConversationDto>> = runCatching {
+        val myId = sessionStore.current().userId
+        val list = api.listConversations()
+        val entities = list.map { conv -> conv.toEntity(myId) }
         db.conversationDao().upsertAll(entities)
+        list
     }
 
-    suspend fun getOrCreateConversation(peerId: String): Result<ConversationEntity> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn) { "Please sign in first" }
-        val (a, b) = if (session.userId < peerId) session.userId to peerId else peerId to session.userId
-        val existing = api.listConversations(
-            page = 1,
-            perPage = 1,
-            filter = "participant_a = '$a' && participant_b = '$b'",
-        ).items.firstOrNull()
-        val dto = existing ?: api.createConversation(
-            ConversationCreateDto(participantA = a, participantB = b)
+    suspend fun openSupportOrPickupConversation(
+        pickupId: String? = null,
+        recipientUserId: String? = null,
+    ): Result<String> = runCatching {
+        val conv = api.createOrGetConversation(
+            CreateConversationRequestDto(
+                pickupId = pickupId,
+                recipientUserId = recipientUserId,
+                type = if (pickupId != null) "PICKUP_CHAT" else "SUPPORT_CHAT",
+            ),
         )
-        val entity = dto.toEntity(session.userId)
-        db.conversationDao().upsert(entity)
-        entity
+        val myId = sessionStore.current().userId
+        db.conversationDao().upsert(conv.toEntity(myId))
+        socketClient.joinConversation(conv.id)
+        conv.id
     }
 
-    suspend fun loadMessagesPage(conversationId: String, page: Int = 1, perPage: Int = 30): Result<Int> = runCatching {
-        val resp = api.listMessages(
-            page = page,
-            perPage = perPage,
-            filter = "conversation = '$conversationId'",
-        )
-        val entities = resp.items.map { it.toEntity() }
+    suspend fun loadMessages(conversationId: String): Result<Unit> = runCatching {
+        socketClient.joinConversation(conversationId)
+        val messages = api.listMessages(conversationId, limit = 100)
+        val entities = messages.map { it.toEntity() }
         db.messageDao().upsertAll(entities)
-        resp.totalPages
+        runCatching {
+            api.markConversationRead(conversationId)
+            socketClient.markRead(conversationId)
+        }
     }
 
     suspend fun sendMessage(
         conversationId: String,
-        bodyText: String,
-        attachmentUri: Uri?,
-        replyToServerId: String?,
-        replyPreview: String?,
-    ): Result<MessageEntity> {
-        val session = sessionStore.current()
-        if (!session.isLoggedIn) return Result.failure(IllegalStateException("Not signed in"))
-        val cleanBody = bodyText.trim()
-        if (cleanBody.isBlank() && attachmentUri == null) {
-            return Result.failure(IllegalArgumentException("Empty message"))
-        }
-
+        body: String,
+        attachmentUri: Uri? = null,
+    ): Result<Unit> = runCatching {
+        val myId = sessionStore.current().userId
         val clientMsgId = UUID.randomUUID().toString()
-        val nowIso = Instant.now().toString()
-        val pendingEntity = MessageEntity(
+        val nowIso = java.time.Instant.now().toString()
+        val pending = MessageEntity(
             clientMsgId = clientMsgId,
             serverId = null,
             conversationId = conversationId,
-            senderId = session.userId,
-            body = cleanBody,
+            senderId = myId,
+            body = body.ifBlank { if (attachmentUri != null) "[Attachment]" else "" },
             attachmentUrl = "",
             localAttachmentUri = attachmentUri?.toString(),
-            replyToServerId = replyToServerId,
-            replyPreview = replyPreview,
-            status = "PENDING",
+            replyToServerId = null,
+            replyPreview = null,
+            status = "SENDING",
             createdIso = nowIso,
             createdMillis = System.currentTimeMillis(),
         )
-        db.messageDao().upsert(pendingEntity)
+        db.messageDao().upsert(pending)
 
-        return sendEntityToServer(pendingEntity)
+        val sent = runCatching {
+            if (attachmentUri != null) {
+                val part = PbHelpers.uriToMultipart(context, attachmentUri, "file", "chat_attachment.jpg")
+                    ?: error("Failed to read attachment")
+                api.sendAttachmentMessage(
+                    conversationId = conversationId,
+                    body = pending.body.toRequestBody("text/plain".toMediaType()),
+                    clientMsgId = clientMsgId.toRequestBody("text/plain".toMediaType()),
+                    file = part,
+                )
+            } else {
+                api.sendTextMessage(
+                    conversationId = conversationId,
+                    body = SendMessageRequestDto(body = pending.body, clientMsgId = clientMsgId),
+                )
+            }
+        }
+
+        sent.onSuccess { serverMsg ->
+            upsertMessageFromServer(serverMsg)
+            refreshConversations()
+        }.onFailure { err ->
+            db.messageDao().updateStatus(clientMsgId, "FAILED")
+            throw err
+        }
     }
 
-    suspend fun retryMessage(clientMsgId: String) {
-        val unsent = db.messageDao().getUnsentMessages().firstOrNull { it.clientMsgId == clientMsgId } ?: return
-        sendEntityToServer(unsent)
+    suspend fun retryMessage(message: MessageEntity) {
+        val uri = message.localAttachmentUri?.let { Uri.parse(it) }
+        sendMessage(message.conversationId, message.body, uri)
+    }
+
+    suspend fun markConversationRead(conversationId: String) {
+        runCatching {
+            api.markConversationRead(conversationId)
+            socketClient.markRead(conversationId)
+            refreshConversations()
+        }
     }
 
     suspend fun syncPendingMessages() {
         val unsent = db.messageDao().getUnsentMessages()
         for (msg in unsent) {
-            sendEntityToServer(msg)
-        }
-    }
-
-    private suspend fun sendEntityToServer(entity: MessageEntity): Result<MessageEntity> {
-        db.messageDao().updateStatus(entity.clientMsgId, "SENDING")
-        return runCatching {
-            val dto = if (entity.localAttachmentUri != null) {
-                val uri = Uri.parse(entity.localAttachmentUri)
-                val part = PbHelpers.uriToMultipart(context, uri, "attachment", "chat_image.jpg")
-                    ?: error("Unable to read image")
-                val plain = "text/plain".toMediaType()
-                api.createMessageWithAttachment(
-                    conversation = entity.conversationId.toRequestBody(plain),
-                    sender = entity.senderId.toRequestBody(plain),
-                    clientMsgId = entity.clientMsgId.toRequestBody(plain),
-                    body = entity.body.toRequestBody(plain),
-                    status = "sent".toRequestBody(plain),
-                    replyTo = entity.replyToServerId?.toRequestBody(plain),
-                    attachment = part,
+            runCatching {
+                val sent = api.sendTextMessage(
+                    conversationId = msg.conversationId,
+                    body = SendMessageRequestDto(body = msg.body, clientMsgId = msg.clientMsgId),
                 )
-            } else {
-                api.createMessage(
-                    MessageCreateDto(
-                        conversation = entity.conversationId,
-                        sender = entity.senderId,
-                        clientMsgId = entity.clientMsgId,
-                        body = entity.body,
-                        replyTo = entity.replyToServerId,
-                        status = "sent",
-                    )
-                )
-            }
-            val confirmed = dto.toEntity(replyPreviewOverride = entity.replyPreview)
-            db.messageDao().upsert(confirmed)
-            confirmed
-        }.recoverCatching { err ->
-            if (err is HttpException && (err.code() == 400 || err.code() == 403)) {
-                // e.g., blocked by recipient or duplicate client_msg_id
-                db.messageDao().updateStatus(entity.clientMsgId, "FAILED")
-                throw err
-            }
-            db.messageDao().updateStatus(entity.clientMsgId, "PENDING")
-            enqueueMessageSync()
-            entity
-        }
-    }
-
-    suspend fun markConversationRead(conversation: ConversationEntity) {
-        val session = sessionStore.current()
-        if (!session.isLoggedIn) return
-        runCatching {
-            val patch = if (conversation.isParticipantA) {
-                ConversationTypingPatchDto(aUnread = 0)
-            } else {
-                ConversationTypingPatchDto(bUnread = 0)
-            }
-            api.patchConversation(conversation.id, patch)
-            db.conversationDao().upsert(conversation.copy(unreadCount = 0))
-        }
-    }
-
-    suspend fun markMessageStatus(serverId: String, status: String) {
-        if (serverId.isBlank()) return
-        runCatching {
-            val now = Instant.now().toString()
-            val updated = api.patchMessageStatus(
-                serverId,
-                MessageStatusPatchDto(
-                    status = status,
-                    deliveredAt = if (status == "delivered") now else null,
-                    readAt = if (status == "read") now else null,
-                ),
-            )
-            db.messageDao().upsert(updated.toEntity())
-        }
-    }
-
-    suspend fun sendTypingHeartbeat(conversation: ConversationEntity) {
-        val now = Instant.now().toString()
-        runCatching {
-            val patch = if (conversation.isParticipantA) {
-                ConversationTypingPatchDto(aTypingAt = now)
-            } else {
-                ConversationTypingPatchDto(bTypingAt = now)
-            }
-            api.patchConversation(conversation.id, patch)
-        }
-    }
-
-    suspend fun toggleBlockUser(peerId: String): Result<Boolean> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn)
-        val existingBlockId = blockedUserIds[peerId]
-        if (existingBlockId != null) {
-            api.unblockUser(existingBlockId)
-            blockedUserIds = blockedUserIds - peerId
-            refreshConversations()
-            false
-        } else {
-            val created = api.blockUser(UserBlockCreateDto(blocker = session.userId, blocked = peerId))
-            blockedUserIds = blockedUserIds + (peerId to created.id)
-            refreshConversations()
-            true
-        }
-    }
-
-    suspend fun reportUser(
-        reportedUserId: String,
-        conversationId: String?,
-        reason: String,
-        details: String,
-    ): Result<Unit> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn)
-        api.reportUser(
-            UserReportCreateDto(
-                reporter = session.userId,
-                reportedUser = reportedUserId,
-                conversation = conversationId,
-                reason = reason,
-                details = details.trim(),
-            )
-        )
-    }
-
-    private suspend fun handleRealtimeEvent(event: RealtimeEvent.RecordChanged) {
-        val session = sessionStore.current()
-        if (!session.isLoggedIn) return
-        when (event.topic) {
-            "messages" -> {
-                runCatching {
-                    val dto = json.decodeFromJsonElement<MessageDto>(event.recordJson)
-                    val entity = dto.toEntity()
-                    db.messageDao().upsert(entity)
-                    if (dto.sender != session.userId && dto.status == "sent") {
-                        markMessageStatus(dto.id, "delivered")
-                    }
-                }
-            }
-            "conversations" -> {
-                runCatching {
-                    refreshConversations()
-                }
+                upsertMessageFromServer(sent)
             }
         }
     }
 
-    private fun enqueueMessageSync() {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val req = OneTimeWorkRequestBuilder<MessageSyncWorker>()
-            .setConstraints(constraints)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
-            "goscrap_message_sync",
-            ExistingWorkPolicy.REPLACE,
-            req,
-        )
+    private suspend fun upsertMessageFromServer(msg: ChatMessageDto) {
+        db.messageDao().upsert(msg.toEntity())
     }
 
-    private fun ConversationDto.toEntity(myUserId: String): ConversationEntity {
-        val isA = participantA == myUserId
-        val peer = if (isA) expand?.participantB else expand?.participantA
-        val peerId = if (isA) participantB else participantA
-        val typingRaw = if (isA) bTypingAt else aTypingAt
-        val isTypingRecent = typingRaw.isNotBlank() &&
-            (System.currentTimeMillis() - PbHelpers.parseTimestampMillis(typingRaw)) < 6_000L
-
+    private fun ChatConversationDto.toEntity(myId: String): ConversationEntity {
+        val peer = participants.firstOrNull { it.userId != myId }?.user
+        val displayName = when {
+            !title.isNullOrBlank() && peer != null -> "$title · ${peer.fullName}"
+            peer != null -> peer.fullName
+            else -> title ?: "GoScrap Support"
+        }
         return ConversationEntity(
             id = id,
-            peerId = peerId,
-            peerName = peer?.name?.ifBlank { "GO SCRAP Member" } ?: "GO SCRAP Member",
-            peerAvatarUrl = peer?.let {
-                PbHelpers.fileUrl(it.collectionId.ifBlank { "_pb_users_auth_" }, it.id, it.avatar)
-            }.orEmpty(),
+            peerId = peer?.id.orEmpty(),
+            peerName = displayName,
+            peerAvatarUrl = peer?.avatarUrl.orEmpty(),
             peerOnline = peer?.isOnline ?: false,
-            peerLastSeen = peer?.lastSeen.orEmpty(),
-            lastMessage = lastMessage,
-            lastMessageAt = lastMessageAt.ifBlank { updated },
-            unreadCount = if (isA) aUnread else bUnread,
-            isPeerTyping = isTypingRecent,
-            isParticipantA = isA,
-            isBlocked = blockedUserIds.containsKey(peerId),
+            peerLastSeen = peer?.lastSeenAt.orEmpty(),
+            lastMessage = lastMessage?.body ?: "Tap to start chatting",
+            lastMessageAt = lastMessageAt ?: lastMessage?.createdAt.orEmpty(),
+            unreadCount = unreadCount,
+            isPeerTyping = false,
+            isParticipantA = true,
+            isBlocked = false,
         )
     }
 
-    private fun MessageDto.toEntity(replyPreviewOverride: String? = null): MessageEntity {
-        val mappedStatus = when (status.lowercase()) {
-            "read" -> "READ"
-            "delivered" -> "DELIVERED"
-            else -> "SENT"
-        }
+    private fun ChatMessageDto.toEntity(): MessageEntity {
+        val key = clientMsgId ?: id
         return MessageEntity(
-            clientMsgId = clientMsgId.ifBlank { id },
+            clientMsgId = key,
             serverId = id,
-            conversationId = conversation,
-            senderId = sender,
+            conversationId = conversationId,
+            senderId = senderId,
             body = body,
-            attachmentUrl = PbHelpers.fileUrl(collectionId.ifBlank { "messages" }, id, attachment),
+            attachmentUrl = attachments.firstOrNull()?.url.orEmpty(),
             localAttachmentUri = null,
-            replyToServerId = replyTo.ifBlank { null },
-            replyPreview = replyPreviewOverride,
-            status = mappedStatus,
-            createdIso = created,
-            createdMillis = PbHelpers.parseTimestampMillis(created),
+            replyToServerId = null,
+            replyPreview = null,
+            status = if (reads.size > 1) "READ" else "SENT",
+            createdIso = createdAt,
+            createdMillis = PbHelpers.parseTimestampMillis(createdAt),
         )
     }
 }

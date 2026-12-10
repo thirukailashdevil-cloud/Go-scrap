@@ -6,14 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.zovial.goscrap.core.di.AppContainer
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.db.NotificationEntity
-import com.zovial.goscrap.data.remote.dto.SupportTicketDto
+import com.zovial.goscrap.data.remote.dto.AddressDto
+import com.zovial.goscrap.data.remote.dto.ComplaintDto
+import com.zovial.goscrap.data.remote.dto.CreateAddressRequestDto
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
 data class ProfileUiState(
     val isSaving: Boolean = false,
     val isLoadingTickets: Boolean = false,
-    val tickets: List<SupportTicketDto> = emptyList(),
+    val tickets: List<ComplaintDto> = emptyList(),
+    val addresses: List<AddressDto> = emptyList(),
     val error: String? = null,
     val supportError: String? = null,
     val notificationsError: String? = null,
@@ -21,7 +24,7 @@ data class ProfileUiState(
 )
 
 class ProfileViewModel(private val container: AppContainer) : ViewModel() {
-    val notifications: StateFlow<List<NotificationEntity>> = container.notificationRepository.observeNotifications()
+    val notifications: StateFlow<List<NotificationEntity>> = container.notificationRepository.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val unreadNotifications: StateFlow<Int> = container.notificationRepository.observeUnreadCount()
@@ -33,17 +36,18 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     fun refreshProfile() {
         viewModelScope.launch {
             container.authRepository.fetchProfile()
+            loadAddresses()
         }
     }
 
-    fun updateProfile(name: String, phone: String, address: String, city: String) {
+    fun updateProfile(name: String, phone: String) {
         if (name.isBlank()) {
             _uiState.value = _uiState.value.copy(error = "Name cannot be empty.")
             return
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true, error = null, successMessage = null)
-            container.authRepository.updateProfile(name, phone, address, city)
+            container.authRepository.updateProfile(name, phone)
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(isSaving = false, successMessage = "Profile updated.")
                 }
@@ -69,6 +73,56 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
                         error = PbHelpers.parseErrorMessage(err, "Failed to upload avatar"),
                     )
                 }
+        }
+    }
+
+    fun loadAddresses() {
+        viewModelScope.launch {
+            container.catalogRepository.listAddresses()
+                .onSuccess { list ->
+                    _uiState.value = _uiState.value.copy(addresses = list)
+                }
+        }
+    }
+
+    fun createAddress(label: String, line1: String, city: String, pincode: String) {
+        if (line1.isBlank() || city.isBlank() || pincode.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "Address line, city and pincode are required.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSaving = true, error = null, successMessage = null)
+            container.catalogRepository.createAddress(
+                CreateAddressRequestDto(
+                    label = label.ifBlank { "Home" },
+                    addressLine1 = line1.trim(),
+                    city = city.trim(),
+                    pincode = pincode.trim(),
+                    isDefault = true,
+                ),
+            ).onSuccess {
+                _uiState.value = _uiState.value.copy(isSaving = false, successMessage = "Address saved.")
+                loadAddresses()
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isSaving = false,
+                    error = PbHelpers.parseErrorMessage(err, "Could not save address"),
+                )
+            }
+        }
+    }
+
+    fun setDefaultAddress(id: String) {
+        viewModelScope.launch {
+            container.catalogRepository.setDefaultAddress(id)
+                .onSuccess { loadAddresses() }
+        }
+    }
+
+    fun deleteAddress(id: String) {
+        viewModelScope.launch {
+            container.catalogRepository.deleteAddress(id)
+                .onSuccess { loadAddresses() }
         }
     }
 
@@ -103,14 +157,14 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
     fun loadSupportTickets() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingTickets = true, supportError = null)
-            container.supportRepository.listTickets()
+            container.pickupRepository.listMyComplaints()
                 .onSuccess { items ->
                     _uiState.value = _uiState.value.copy(isLoadingTickets = false, tickets = items)
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
                         isLoadingTickets = false,
-                        supportError = PbHelpers.parseErrorMessage(err, "Could not load support tickets"),
+                        supportError = PbHelpers.parseErrorMessage(err, "Could not load complaints"),
                     )
                 }
         }
@@ -118,31 +172,32 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
 
     fun submitSupportTicket(subject: String, category: String, message: String) {
         if (subject.isBlank() || message.isBlank()) {
-            _uiState.value = _uiState.value.copy(supportError = "Subject and message are required.")
+            _uiState.value = _uiState.value.copy(supportError = "Subject and description are required.")
             return
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSaving = true, supportError = null, successMessage = null)
-            container.supportRepository.submitTicket(subject, category, message)
-                .onSuccess { created ->
-                    _uiState.value = _uiState.value.copy(
-                        isSaving = false,
-                        tickets = listOf(created) + _uiState.value.tickets,
-                        successMessage = "Support ticket submitted.",
-                    )
-                }
-                .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        isSaving = false,
-                        supportError = PbHelpers.parseErrorMessage(err, "Failed to submit support ticket"),
-                    )
-                }
+            container.pickupRepository.createComplaint(
+                subject = "[$category] $subject",
+                description = message,
+            ).onSuccess { created ->
+                _uiState.value = _uiState.value.copy(
+                    isSaving = false,
+                    tickets = listOf(created) + _uiState.value.tickets,
+                    successMessage = "Ticket ${created.ticketCode} submitted.",
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isSaving = false,
+                    supportError = PbHelpers.parseErrorMessage(err, "Failed to submit ticket"),
+                )
+            }
         }
     }
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
-            container.sseClient.stop()
+            container.chatRepository.stopRealtime()
             container.authRepository.logout()
             onDone()
         }

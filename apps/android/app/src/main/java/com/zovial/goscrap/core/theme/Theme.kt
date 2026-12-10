@@ -5,17 +5,16 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 private val DarkColorScheme = darkColorScheme(
-    primary = GoScrapColors.EcoGreen,
+    primary = GoScrapColors.EcoGreenBright,
     onPrimary = GoScrapColors.Carbon,
-    primaryContainer = GoScrapColors.EcoGreenMutedBg,
-    onPrimaryContainer = GoScrapColors.EcoGreenBright,
+    primaryContainer = GoScrapColors.EcoGreenDark,
+    onPrimaryContainer = GoScrapColors.White,
     secondary = GoScrapColors.PanelElevated,
     onSecondary = GoScrapColors.White,
     background = GoScrapColors.Carbon,
@@ -27,26 +26,26 @@ private val DarkColorScheme = darkColorScheme(
     outline = GoScrapColors.Line,
     outlineVariant = GoScrapColors.LineSubtle,
     error = GoScrapColors.ErrorCoral,
-    onError = GoScrapColors.Carbon,
+    onError = GoScrapColors.PureWhite,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF00A843),
-    onPrimary = GoScrapColors.LightSurface,
-    primaryContainer = Color(0xFFD7F9E3),
-    onPrimaryContainer = Color(0xFF083A1B),
+    primary = GoScrapColors.EcoGreen,
+    onPrimary = GoScrapColors.PureWhite,
+    primaryContainer = GoScrapColors.EcoGreenMutedBg,
+    onPrimaryContainer = GoScrapColors.EcoGreenDark,
     secondary = GoScrapColors.LightSurface,
     onSecondary = GoScrapColors.LightText,
     background = GoScrapColors.LightBg,
     onBackground = GoScrapColors.LightText,
     surface = GoScrapColors.LightSurface,
     onSurface = GoScrapColors.LightText,
-    surfaceVariant = Color(0xFFECEFEC),
+    surfaceVariant = GoScrapColors.PanelSelected,
     onSurfaceVariant = GoScrapColors.LightMuted,
     outline = GoScrapColors.LightLine,
     outlineVariant = GoScrapColors.LightLine,
-    error = Color(0xFFD32F2F),
-    onError = GoScrapColors.LightSurface,
+    error = GoScrapColors.ErrorCoral,
+    onError = GoScrapColors.PureWhite,
 )
 
 private val GoScrapTypography = Typography(
@@ -106,7 +105,7 @@ private val GoScrapTypography = Typography(
 
 @Composable
 fun GoScrapTheme(
-    darkTheme: Boolean = true,
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     MaterialTheme(

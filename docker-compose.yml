@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: goscrap-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: goscrap
+      POSTGRES_PASSWORD: goscrap_dev_password
+      POSTGRES_DB: goscrap
+    ports:
+      - "5433:5432"
+    volumes:
+      - goscrap_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U goscrap -d goscrap"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: goscrap-valkey
+    restart: unless-stopped
+    profiles: ["cache"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - goscrap_valkeydata:/data
+
+volumes:
+  goscrap_pgdata:
+  goscrap_valkeydata:

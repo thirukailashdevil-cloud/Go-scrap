@@ -213,7 +213,7 @@ fun EmptyStateCard(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = GoScrapColors.EcoGreen,
-                        contentColor = GoScrapColors.Carbon,
+                        contentColor = GoScrapColors.PureWhite,
                     ),
                 ) {
                     Text(actionLabel, fontWeight = FontWeight.SemiBold)

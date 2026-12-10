@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -35,6 +36,11 @@ class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        val app = applicationContext as? GoScrapApp
+        val session = app?.let { runBlocking { it.container.sessionStore.current() } }
+        if (session != null && (!session.isLoggedIn || !session.notificationsEnabled)) {
+            return
+        }
         val title = message.notification?.title ?: message.data["title"] ?: "GO SCRAP"
         val body = message.notification?.body ?: message.data["body"] ?: "You have a new update."
         showLocalNotification(this, title, body)

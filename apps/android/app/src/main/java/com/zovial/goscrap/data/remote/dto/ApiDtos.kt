@@ -1,0 +1,432 @@
+package com.zovial.goscrap.data.remote.dto
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class HealthResponseDto(
+    val status: String = "",
+    val service: String = "",
+    val timestamp: String = "",
+)
+
+@Serializable
+data class UserDto(
+    val id: String = "",
+    val email: String = "",
+    val fullName: String = "",
+    val phone: String? = null,
+    val role: String = "CUSTOMER",
+    val avatarUrl: String? = null,
+    val isActive: Boolean = true,
+    val isOnline: Boolean = false,
+    val lastSeenAt: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class AuthResponseDto(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresIn: String = "",
+    val user: UserDto = UserDto(),
+)
+
+@Serializable
+data class RegisterRequestDto(
+    val email: String,
+    val password: String,
+    val fullName: String,
+    val phone: String? = null,
+    val deviceInfo: String? = "Android",
+)
+
+@Serializable
+data class LoginRequestDto(
+    val email: String,
+    val password: String,
+    val deviceInfo: String? = "Android",
+)
+
+@Serializable
+data class RefreshRequestDto(
+    val refreshToken: String,
+)
+
+@Serializable
+data class LogoutRequestDto(
+    val refreshToken: String? = null,
+)
+
+@Serializable
+data class UpdateProfileRequestDto(
+    val fullName: String? = null,
+    val phone: String? = null,
+)
+
+@Serializable
+data class UpdateFcmTokenRequestDto(
+    val fcmToken: String,
+)
+
+@Serializable
+data class AddressDto(
+    val id: String = "",
+    val userId: String = "",
+    val label: String = "Home",
+    val addressLine1: String = "",
+    val addressLine2: String? = null,
+    val landmark: String? = null,
+    val city: String = "",
+    val state: String = "Tamil Nadu",
+    val pincode: String = "",
+    val isDefault: Boolean = false,
+)
+
+@Serializable
+data class CreateAddressRequestDto(
+    val label: String = "Home",
+    val addressLine1: String,
+    val addressLine2: String? = null,
+    val landmark: String? = null,
+    val city: String,
+    val state: String = "Tamil Nadu",
+    val pincode: String,
+    val isDefault: Boolean = true,
+)
+
+@Serializable
+data class MaterialCategoryDto(
+    val id: String = "",
+    val code: String = "",
+    val name: String = "",
+    val description: String? = null,
+)
+
+@Serializable
+data class MaterialDto(
+    val id: String = "",
+    val categoryId: String = "",
+    val code: String = "",
+    val name: String = "",
+    val unit: String = "KG",
+    val shortNote: String = "",
+    val preparationDetail: String = "",
+    val baseRatePerUnit: Double = 0.0,
+    val minWeightKg: Double = 1.0,
+    val isActive: Boolean = true,
+    val category: MaterialCategoryDto? = null,
+)
+
+@Serializable
+data class UpsertMaterialRequestDto(
+    val categoryId: String,
+    val code: String,
+    val name: String,
+    val unit: String = "KG",
+    val shortNote: String,
+    val preparationDetail: String,
+    val baseRatePerUnit: Double,
+    val minWeightKg: Double = 1.0,
+    val isActive: Boolean = true,
+)
+
+@Serializable
+data class PickupSlotDto(
+    val id: String = "",
+    val code: String = "",
+    val label: String = "",
+    val startHour: Int = 9,
+    val endHour: Int = 12,
+    val maxCapacity: Int = 25,
+    val isActive: Boolean = true,
+)
+
+@Serializable
+data class ServiceAreaDto(
+    val id: String = "",
+    val name: String = "",
+    val city: String = "",
+    val pincode: String = "",
+    val isActive: Boolean = true,
+)
+
+@Serializable
+data class EstimateItemRequestDto(
+    val materialId: String,
+    val estimatedWeightKg: Double,
+)
+
+@Serializable
+data class EstimateRequestDto(
+    val items: List<EstimateItemRequestDto>,
+    val pincode: String? = null,
+)
+
+@Serializable
+data class EstimateResponseDto(
+    val totalWeightKg: Double = 0.0,
+    val totalEstimatedInr: Double = 0.0,
+)
+
+@Serializable
+data class PickupItemRequestDto(
+    val materialId: String,
+    val estimatedWeightKg: Double,
+    val notes: String? = null,
+)
+
+@Serializable
+data class CreatePickupRequestDto(
+    val addressId: String? = null,
+    val addressSnapshot: String? = null,
+    val citySnapshot: String? = null,
+    val pincodeSnapshot: String? = null,
+    val slotId: String? = null,
+    val timeWindowLabel: String? = null,
+    val scheduledDate: String,
+    val customerNotes: String? = null,
+    val items: List<PickupItemRequestDto>,
+)
+
+@Serializable
+data class PickupItemDto(
+    val id: String = "",
+    val pickupId: String = "",
+    val materialId: String = "",
+    val estimatedWeightKg: Double = 0.0,
+    val verifiedWeightKg: Double? = null,
+    val unitRateApplied: Double = 0.0,
+    val estimatedAmountInr: Double = 0.0,
+    val verifiedAmountInr: Double? = null,
+    val notes: String? = null,
+    val material: MaterialDto? = null,
+)
+
+@Serializable
+data class PickupImageDto(
+    val id: String = "",
+    val pickupId: String = "",
+    val category: String = "",
+    val url: String = "",
+    val caption: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class PickupStatusHistoryDto(
+    val id: String = "",
+    val fromStatus: String? = null,
+    val toStatus: String = "",
+    val note: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class ReviewDto(
+    val id: String = "",
+    val pickupId: String = "",
+    val rating: Int = 5,
+    val comment: String? = null,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class PickupDto(
+    val id: String = "",
+    val pickupCode: String = "",
+    val customerId: String = "",
+    val assignedAgentId: String? = null,
+    val addressSnapshot: String = "",
+    val citySnapshot: String = "",
+    val pincodeSnapshot: String = "",
+    val scheduledDate: String = "",
+    val timeWindowLabel: String = "",
+    val status: String = "PENDING",
+    val estimatedTotalWeightKg: Double = 0.0,
+    val estimatedValueInr: Double = 0.0,
+    val verifiedTotalWeightKg: Double? = null,
+    val finalAssessedValueInr: Double? = null,
+    val customerNotes: String? = null,
+    val agentNotes: String? = null,
+    val cancelReason: String? = null,
+    val createdAt: String = "",
+    val customer: UserDto? = null,
+    val assignedAgent: UserDto? = null,
+    val items: List<PickupItemDto> = emptyList(),
+    val images: List<PickupImageDto> = emptyList(),
+    val statusHistory: List<PickupStatusHistoryDto> = emptyList(),
+    val review: ReviewDto? = null,
+)
+
+@Serializable
+data class CancelPickupRequestDto(val reason: String? = null)
+
+@Serializable
+data class AssignPickupRequestDto(val agentId: String, val note: String? = null)
+
+@Serializable
+data class VerifyItemRequestDto(
+    val pickupItemId: String,
+    val verifiedWeightKg: Double,
+    val notes: String? = null,
+)
+
+@Serializable
+data class VerifyPickupRequestDto(
+    val items: List<VerifyItemRequestDto>,
+    val agentNotes: String? = null,
+)
+
+@Serializable
+data class CreateReviewRequestDto(
+    val rating: Int,
+    val comment: String? = null,
+)
+
+@Serializable
+data class ComplaintDto(
+    val id: String = "",
+    val ticketCode: String = "",
+    val userId: String = "",
+    val pickupId: String? = null,
+    val subject: String = "",
+    val description: String = "",
+    val status: String = "OPEN",
+    val adminResolution: String? = null,
+    val createdAt: String = "",
+    val user: UserDto? = null,
+    val pickup: PickupDto? = null,
+)
+
+@Serializable
+data class CreateComplaintRequestDto(
+    val pickupId: String? = null,
+    val subject: String,
+    val description: String,
+)
+
+@Serializable
+data class ResolveComplaintRequestDto(
+    val adminResolution: String,
+    val status: String = "RESOLVED",
+)
+
+@Serializable
+data class NotificationDto(
+    val id: String = "",
+    val userId: String = "",
+    val type: String = "",
+    val title: String = "",
+    val body: String = "",
+    val isRead: Boolean = false,
+    val createdAt: String = "",
+)
+
+@Serializable
+data class ChatParticipantDto(
+    val id: String = "",
+    val conversationId: String = "",
+    val userId: String = "",
+    val roleInChat: String = "MEMBER",
+    val lastReadAt: String? = null,
+    val user: UserDto? = null,
+)
+
+@Serializable
+data class ChatAttachmentDto(
+    val id: String = "",
+    val messageId: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Int = 0,
+    val url: String = "",
+)
+
+@Serializable
+data class ChatMessageReadDto(
+    val id: String = "",
+    val messageId: String = "",
+    val userId: String = "",
+    val readAt: String = "",
+)
+
+@Serializable
+data class ChatMessageDto(
+    val id: String = "",
+    val conversationId: String = "",
+    val senderId: String = "",
+    val clientMsgId: String? = null,
+    val body: String = "",
+    val messageType: String = "TEXT",
+    val createdAt: String = "",
+    val sender: UserDto? = null,
+    val attachments: List<ChatAttachmentDto> = emptyList(),
+    val reads: List<ChatMessageReadDto> = emptyList(),
+)
+
+@Serializable
+data class ChatConversationDto(
+    val id: String = "",
+    val pickupId: String? = null,
+    val type: String = "PICKUP_CHAT",
+    val title: String? = null,
+    val lastMessageAt: String? = null,
+    val participants: List<ChatParticipantDto> = emptyList(),
+    val lastMessage: ChatMessageDto? = null,
+    val unreadCount: Int = 0,
+    val pickup: PickupDto? = null,
+)
+
+@Serializable
+data class CreateConversationRequestDto(
+    val pickupId: String? = null,
+    val recipientUserId: String? = null,
+    val type: String? = null,
+    val title: String? = null,
+)
+
+@Serializable
+data class SendMessageRequestDto(
+    val body: String,
+    val clientMsgId: String? = null,
+    val messageType: String? = "TEXT",
+)
+
+@Serializable
+data class AdminDashboardDto(
+    val totalCustomers: Int = 0,
+    val totalAgents: Int = 0,
+    val pendingPickups: Int = 0,
+    val activePickups: Int = 0,
+    val completedPickups: Int = 0,
+    val openComplaints: Int = 0,
+    val totalVerifiedWeightKg: Double = 0.0,
+    val totalAssessedValueInr: Double = 0.0,
+)
+
+@Serializable
+data class CreateStaffUserRequestDto(
+    val email: String,
+    val password: String,
+    val fullName: String,
+    val phone: String? = null,
+    val role: String = "PICKUP_AGENT",
+)
+
+@Serializable
+data class UpdateUserStatusRequestDto(
+    val isActive: Boolean,
+)
+
+@Serializable
+data class AuditLogDto(
+    val id: String = "",
+    val action: String = "",
+    val entityType: String = "",
+    val entityId: String? = null,
+    val createdAt: String = "",
+    val actor: UserDto? = null,
+)
+
+@Serializable
+data class OkResponseDto(val ok: Boolean = true)

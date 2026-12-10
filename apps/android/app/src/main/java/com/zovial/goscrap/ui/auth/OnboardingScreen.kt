@@ -1,4 +1,4 @@
-﻿package com.zovial.goscrap.ui.auth
+package com.zovial.goscrap.ui.auth
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -63,7 +63,7 @@ fun OnboardingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(GoScrapColors.Carbon)
+            .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
     ) {
@@ -74,7 +74,7 @@ fun OnboardingScreen(
         ) {
             GoScrapBrandMark()
             TextButton(onClick = onComplete) {
-                Text("SKIP", color = GoScrapColors.SoftMuted)
+                Text("SKIP", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -116,13 +116,13 @@ fun OnboardingScreen(
                 Text(
                     text = page.title,
                     style = MaterialTheme.typography.displaySmall,
-                    color = GoScrapColors.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = page.subtitle,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = GoScrapColors.SubtleText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -140,7 +140,7 @@ fun OnboardingScreen(
                             .height(8.dp)
                             .width(if (active) 24.dp else 8.dp)
                             .clip(CircleShape)
-                            .background(if (active) GoScrapColors.EcoGreen else GoScrapColors.LineSubtle),
+                            .background(if (active) GoScrapColors.EcoGreen else MaterialTheme.colorScheme.outline),
                     )
                 }
             }
@@ -155,7 +155,7 @@ fun OnboardingScreen(
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = GoScrapColors.EcoGreen,
-                    contentColor = GoScrapColors.Carbon,
+                    contentColor = GoScrapColors.PureWhite,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),

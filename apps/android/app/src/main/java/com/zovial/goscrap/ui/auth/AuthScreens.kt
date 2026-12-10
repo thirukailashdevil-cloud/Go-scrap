@@ -1,4 +1,4 @@
-﻿package com.zovial.goscrap.ui.auth
+package com.zovial.goscrap.ui.auth
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.zovial.goscrap.BuildConfig
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.ui.components.GoScrapBrandMark
 
@@ -26,7 +27,7 @@ import com.zovial.goscrap.ui.components.GoScrapBrandMark
 fun LoginScreen(
     state: AuthUiState,
     onLogin: (String, String) -> Unit,
-    onForgotPassword: (String) -> Unit,
+    onRetryHealth: () -> Unit,
     onNavigateRegister: () -> Unit,
     onClearMessages: () -> Unit,
 ) {
@@ -44,7 +45,7 @@ fun LoginScreen(
             .padding(24.dp),
     ) {
         GoScrapBrandMark()
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
         Text(
             text = "ACCESS PORTAL",
             style = MaterialTheme.typography.labelMedium,
@@ -56,12 +57,21 @@ fun LoginScreen(
             style = MaterialTheme.typography.headlineMedium,
         )
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = state.backendStatus,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(24.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = state.backendStatus,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onRetryHealth) {
+                Text("Ping", color = GoScrapColors.EcoGreen)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
 
         OutlinedTextField(
             value = email,
@@ -99,14 +109,7 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = { onForgotPassword(email) }, enabled = !state.isLoading) {
-                Text("Forgot password?", color = GoScrapColors.EcoGreen)
-            }
-        }
+        Spacer(Modifier.height(16.dp))
 
         if (state.error != null) {
             AuthBanner(message = state.error, isError = true)
@@ -126,13 +129,61 @@ fun LoginScreen(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = GoScrapColors.EcoGreen,
-                contentColor = GoScrapColors.Carbon,
+                contentColor = GoScrapColors.PureWhite,
             ),
         ) {
             if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.Carbon)
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.PureWhite)
             } else {
                 Text("SIGN IN", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "QUICK DEV ROLE SIGN-IN",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        email = "customer@goscrap.in"
+                        password = "GoScrap@2026"
+                        onLogin(email, password)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !state.isLoading,
+                ) {
+                    Text("Customer", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        email = "agent@goscrap.in"
+                        password = "GoScrap@2026"
+                        onLogin(email, password)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !state.isLoading,
+                ) {
+                    Text("Agent", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        email = "admin@goscrap.in"
+                        password = "GoScrap@2026"
+                        onLogin(email, password)
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !state.isLoading,
+                ) {
+                    Text("Admin", maxLines = 1)
+                }
             }
         }
 
@@ -146,7 +197,7 @@ fun LoginScreen(
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
-            Text("Create a new GO SCRAP account")
+            Text("Create a new Customer account")
         }
     }
 }
@@ -154,14 +205,13 @@ fun LoginScreen(
 @Composable
 fun RegisterScreen(
     state: AuthUiState,
-    onRegister: (name: String, email: String, phone: String, city: String, pass: String, confirm: String) -> Unit,
+    onRegister: (name: String, email: String, phone: String, pass: String, confirm: String) -> Unit,
     onBackToLogin: () -> Unit,
     onClearMessages: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("Chennai") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
 
@@ -176,7 +226,7 @@ fun RegisterScreen(
     ) {
         GoScrapBrandMark()
         Spacer(Modifier.height(24.dp))
-        Text("NEW MEMBER", style = MaterialTheme.typography.labelMedium, color = GoScrapColors.EcoGreen)
+        Text("NEW CUSTOMER", style = MaterialTheme.typography.labelMedium, color = GoScrapColors.EcoGreen)
         Spacer(Modifier.height(6.dp))
         Text("Create Account", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
@@ -202,29 +252,21 @@ fun RegisterScreen(
         )
         Spacer(Modifier.height(12.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it; onClearMessages() },
-                label = { Text("Phone (+91)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier = Modifier.weight(1f),
-            )
-            OutlinedTextField(
-                value = city,
-                onValueChange = { city = it; onClearMessages() },
-                label = { Text("City") },
-                singleLine = true,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it; onClearMessages() },
+            label = { Text("Phone (+91)") },
+            leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(12.dp))
 
         OutlinedTextField(
             value = password,
             onValueChange = { password = it; onClearMessages() },
-            label = { Text("Password (min 8 chars)") },
+            label = { Text("Password (min 6 chars)") },
             leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
@@ -249,7 +291,7 @@ fun RegisterScreen(
         }
 
         Button(
-            onClick = { onRegister(name, email, phone, city, password, confirmPassword) },
+            onClick = { onRegister(name, email, phone, password, confirmPassword) },
             enabled = !state.isLoading,
             modifier = Modifier
                 .fillMaxWidth()
@@ -257,11 +299,11 @@ fun RegisterScreen(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = GoScrapColors.EcoGreen,
-                contentColor = GoScrapColors.Carbon,
+                contentColor = GoScrapColors.PureWhite,
             ),
         ) {
             if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.Carbon)
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.PureWhite)
             } else {
                 Text("CREATE ACCOUNT", fontWeight = FontWeight.Bold)
             }

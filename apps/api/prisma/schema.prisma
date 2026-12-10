@@ -1,0 +1,476 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PICKUP_AGENT
+  ADMIN
+}
+
+enum PickupStatus {
+  PENDING
+  ASSIGNED
+  ACCEPTED
+  IN_PROGRESS
+  VERIFIED
+  COMPLETED
+  CANCELLED
+}
+
+enum PickupImageCategory {
+  CUSTOMER_PICKUP
+  AGENT_WASTE
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  CLOSED
+}
+
+enum NotificationType {
+  PICKUP_CREATED
+  PICKUP_ACCEPTED
+  PICKUP_STARTED
+  AGENT_ASSIGNED
+  PICKUP_COMPLETED
+  CHAT_MESSAGE
+  COMPLAINT_UPDATED
+  SYSTEM
+}
+
+enum ChatConversationType {
+  PICKUP_CHAT
+  SUPPORT_CHAT
+  DIRECT
+}
+
+enum ChatMessageType {
+  TEXT
+  IMAGE
+  FILE
+  SYSTEM
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  fullName     String    @map("full_name")
+  phone        String?
+  role         UserRole  @default(CUSTOMER)
+  avatarKey    String?   @map("avatar_key")
+  avatarUrl    String?   @map("avatar_url")
+  fcmToken     String?   @map("fcm_token")
+  isActive     Boolean   @default(true) @map("is_active")
+  isOnline     Boolean   @default(false) @map("is_online")
+  lastSeenAt   DateTime? @map("last_seen_at")
+  legacyPbId   String?   @unique @map("legacy_pb_id")
+  mustReauth   Boolean   @default(false) @map("must_reauth")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  refreshTokens         RefreshToken[]
+  addresses             Address[]
+  customerPickups       Pickup[]              @relation("CustomerPickups")
+  assignedPickups       Pickup[]              @relation("AgentPickups")
+  uploadedPickupImages  PickupImage[]
+  pickupStatusChanges   PickupStatusHistory[]
+  reviewsGiven          Review[]              @relation("CustomerReviews")
+  reviewsReceived       Review[]              @relation("AgentReviews")
+  complaintsFiled       Complaint[]           @relation("UserComplaints")
+  complaintsResolved    Complaint[]           @relation("AdminResolvedComplaints")
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+  chatParticipants      ChatParticipant[]
+  chatMessagesSent      ChatMessage[]
+  chatMessageReads      ChatMessageRead[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @map("token_hash")
+  deviceInfo String?   @map("device_info")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Address {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  label        String   @default("Home")
+  addressLine1 String   @map("address_line_1")
+  addressLine2 String?  @map("address_line_2")
+  landmark     String?
+  city         String
+  state        String   @default("Tamil Nadu")
+  pincode      String
+  latitude     Float?
+  longitude    Float?
+  isDefault    Boolean  @default(false) @map("is_default")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pickups Pickup[]
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+model ServiceArea {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  city      String
+  pincode   String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  pricingRules PricingRule[]
+  pickups      Pickup[]
+
+  @@map("service_areas")
+}
+
+model MaterialCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  materials Material[]
+
+  @@map("material_categories")
+}
+
+model Material {
+  id                String   @id @default(uuid()) @db.Uuid
+  categoryId        String   @map("category_id") @db.Uuid
+  code              String   @unique
+  name              String
+  unit              String   @default("KG")
+  shortNote         String   @map("short_note")
+  preparationDetail String   @map("preparation_detail")
+  baseRatePerUnit   Float    @default(0) @map("base_rate_per_unit")
+  minWeightKg       Float    @default(1) @map("min_weight_kg")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  category     MaterialCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  pricingRules PricingRule[]
+  pickupItems  PickupItem[]
+
+  @@index([categoryId])
+  @@map("materials")
+}
+
+model PricingRule {
+  id            String    @id @default(uuid()) @db.Uuid
+  materialId    String    @map("material_id") @db.Uuid
+  serviceAreaId String?   @map("service_area_id") @db.Uuid
+  minQuantity   Float     @default(0) @map("min_quantity")
+  maxQuantity   Float?    @map("max_quantity")
+  ratePerUnit   Float     @map("rate_per_unit")
+  effectiveFrom DateTime  @default(now()) @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  material    Material     @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  serviceArea ServiceArea? @relation(fields: [serviceAreaId], references: [id], onDelete: SetNull)
+
+  @@index([materialId])
+  @@map("pricing_rules")
+}
+
+model PickupSlot {
+  id          String  @id @default(uuid()) @db.Uuid
+  code        String  @unique
+  label       String
+  startHour   Int     @map("start_hour")
+  endHour     Int     @map("end_hour")
+  maxCapacity Int     @default(25) @map("max_capacity")
+  isActive    Boolean @default(true) @map("is_active")
+
+  pickups Pickup[]
+
+  @@map("pickup_slots")
+}
+
+model Pickup {
+  id                    String       @id @default(uuid()) @db.Uuid
+  pickupCode            String       @unique @map("pickup_code")
+  customerId            String       @map("customer_id") @db.Uuid
+  assignedAgentId       String?      @map("assigned_agent_id") @db.Uuid
+  addressId             String?      @map("address_id") @db.Uuid
+  serviceAreaId         String?      @map("service_area_id") @db.Uuid
+  slotId                String?      @map("slot_id") @db.Uuid
+  addressSnapshot       String       @map("address_snapshot")
+  citySnapshot          String       @map("city_snapshot")
+  pincodeSnapshot       String       @map("pincode_snapshot")
+  scheduledDate         DateTime     @map("scheduled_date")
+  timeWindowLabel       String       @map("time_window_label")
+  status                PickupStatus @default(PENDING)
+  estimatedTotalWeightKg Float       @default(0) @map("estimated_total_weight_kg")
+  estimatedValueInr     Float        @default(0) @map("estimated_value_inr")
+  verifiedTotalWeightKg Float?       @map("verified_total_weight_kg")
+  finalAssessedValueInr Float?       @map("final_assessed_value_inr")
+  customerNotes         String?      @map("customer_notes")
+  agentNotes            String?      @map("agent_notes")
+  cancelReason          String?      @map("cancel_reason")
+  assignedAt            DateTime?    @map("assigned_at")
+  acceptedAt            DateTime?    @map("accepted_at")
+  startedAt             DateTime?    @map("started_at")
+  completedAt           DateTime?    @map("completed_at")
+  cancelledAt           DateTime?    @map("cancelled_at")
+  createdAt             DateTime     @default(now()) @map("created_at")
+  updatedAt             DateTime     @updatedAt @map("updated_at")
+
+  customer      User                  @relation("CustomerPickups", fields: [customerId], references: [id], onDelete: Cascade)
+  assignedAgent User?                 @relation("AgentPickups", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  address       Address?              @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  serviceArea   ServiceArea?          @relation(fields: [serviceAreaId], references: [id], onDelete: SetNull)
+  slot          PickupSlot?           @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  items         PickupItem[]
+  images        PickupImage[]
+  statusHistory PickupStatusHistory[]
+  review        Review?
+  complaints    Complaint[]
+  conversations ChatConversation[]
+
+  @@index([customerId, status])
+  @@index([assignedAgentId, status])
+  @@map("pickups")
+}
+
+model PickupItem {
+  id                 String  @id @default(uuid()) @db.Uuid
+  pickupId           String  @map("pickup_id") @db.Uuid
+  materialId         String  @map("material_id") @db.Uuid
+  estimatedWeightKg  Float   @map("estimated_weight_kg")
+  verifiedWeightKg   Float?  @map("verified_weight_kg")
+  unitRateApplied    Float   @map("unit_rate_applied")
+  estimatedAmountInr Float   @map("estimated_amount_inr")
+  verifiedAmountInr  Float?  @map("verified_amount_inr")
+  notes              String?
+
+  pickup   Pickup   @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  material Material @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@index([pickupId])
+  @@map("pickup_items")
+}
+
+model PickupImage {
+  id           String              @id @default(uuid()) @db.Uuid
+  pickupId     String              @map("pickup_id") @db.Uuid
+  uploadedById String              @map("uploaded_by_id") @db.Uuid
+  category     PickupImageCategory
+  storageKey   String              @map("storage_key")
+  url          String
+  caption      String?
+  createdAt    DateTime            @default(now()) @map("created_at")
+
+  pickup     Pickup @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  uploadedBy User   @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([pickupId])
+  @@map("pickup_images")
+}
+
+model PickupStatusHistory {
+  id          String        @id @default(uuid()) @db.Uuid
+  pickupId    String        @map("pickup_id") @db.Uuid
+  fromStatus  PickupStatus? @map("from_status")
+  toStatus    PickupStatus  @map("to_status")
+  changedById String        @map("changed_by_id") @db.Uuid
+  note        String?
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  pickup    Pickup @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  changedBy User   @relation(fields: [changedById], references: [id], onDelete: Cascade)
+
+  @@index([pickupId])
+  @@map("pickup_status_history")
+}
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  pickupId   String   @unique @map("pickup_id") @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  agentId    String?  @map("agent_id") @db.Uuid
+  rating     Int
+  comment    String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  pickup   Pickup @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+  customer User   @relation("CustomerReviews", fields: [customerId], references: [id], onDelete: Cascade)
+  agent    User?  @relation("AgentReviews", fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@map("reviews")
+}
+
+model Complaint {
+  id              String          @id @default(uuid()) @db.Uuid
+  ticketCode      String          @unique @map("ticket_code")
+  userId          String          @map("user_id") @db.Uuid
+  pickupId        String?         @map("pickup_id") @db.Uuid
+  subject         String
+  description     String
+  status          ComplaintStatus @default(OPEN)
+  adminResolution String?         @map("admin_resolution")
+  resolvedById    String?         @map("resolved_by_id") @db.Uuid
+  resolvedAt      DateTime?       @map("resolved_at")
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  user       User    @relation("UserComplaints", fields: [userId], references: [id], onDelete: Cascade)
+  pickup     Pickup? @relation(fields: [pickupId], references: [id], onDelete: SetNull)
+  resolvedBy User?   @relation("AdminResolvedComplaints", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@map("complaints")
+}
+
+model Notification {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  type      NotificationType
+  title     String
+  body      String
+  dataJson  Json?            @map("data_json")
+  isRead    Boolean          @default(false) @map("is_read")
+  readAt    DateTime?        @map("read_at")
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorId      String?  @map("actor_id") @db.Uuid
+  action       String
+  entityType   String   @map("entity_type")
+  entityId     String?  @map("entity_id")
+  metadataJson Json?    @map("metadata_json")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+// =========================================================================
+// Chat tables specified in GoScrap Local Development Architecture (Page 3)
+// =========================================================================
+
+model ChatConversation {
+  id            String               @id @default(uuid()) @db.Uuid
+  pickupId      String?              @map("pickup_id") @db.Uuid
+  type          ChatConversationType @default(PICKUP_CHAT)
+  title         String?
+  lastMessageAt DateTime?            @map("last_message_at")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  pickup       Pickup?           @relation(fields: [pickupId], references: [id], onDelete: SetNull)
+  participants ChatParticipant[]
+  messages     ChatMessage[]
+
+  @@index([pickupId])
+  @@map("chat_conversations")
+}
+
+model ChatParticipant {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @map("conversation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  roleInChat     String    @default("MEMBER") @map("role_in_chat")
+  joinedAt       DateTime  @default(now()) @map("joined_at")
+  lastReadAt     DateTime? @map("last_read_at")
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@map("chat_participants")
+}
+
+model ChatMessage {
+  id             String          @id @default(uuid()) @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  senderId       String          @map("sender_id") @db.Uuid
+  clientMsgId    String?         @map("client_msg_id")
+  body           String
+  messageType    ChatMessageType @default(TEXT) @map("message_type")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  editedAt       DateTime?       @map("edited_at")
+  deletedAt      DateTime?       @map("deleted_at")
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  reads        ChatMessageRead[]
+  attachments  ChatAttachment[]
+
+  @@unique([conversationId, senderId, clientMsgId])
+  @@index([conversationId, createdAt])
+  @@map("chat_messages")
+}
+
+model ChatMessageRead {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  readAt    DateTime @default(now()) @map("read_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@map("chat_message_reads")
+}
+
+model ChatAttachment {
+  id         String   @id @default(uuid()) @db.Uuid
+  messageId  String   @map("message_id") @db.Uuid
+  storageKey String   @map("storage_key")
+  fileName   String   @map("file_name")
+  mimeType   String   @map("mime_type")
+  sizeBytes  Int      @map("size_bytes")
+  url        String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("chat_attachments")
+}

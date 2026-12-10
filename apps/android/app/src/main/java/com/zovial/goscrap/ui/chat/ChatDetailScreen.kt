@@ -323,7 +323,7 @@ fun ChatDetailScreen(
                             },
                             colors = IconButtonDefaults.filledIconButtonColors(
                                 containerColor = GoScrapColors.EcoGreen,
-                                contentColor = GoScrapColors.Carbon,
+                                contentColor = GoScrapColors.PureWhite,
                             ),
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")

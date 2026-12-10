@@ -21,16 +21,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.data.local.UserSession
-import com.zovial.goscrap.data.local.db.PickupEntity
 import com.zovial.goscrap.data.model.MaterialsCatalog
 import com.zovial.goscrap.data.model.ScrapMaterial
+import com.zovial.goscrap.data.remote.dto.PickupDto
 import com.zovial.goscrap.ui.components.*
 
 @Composable
 fun HomeScreen(
     session: UserSession,
     isOnline: Boolean,
-    recentPickups: List<PickupEntity>,
+    recentPickups: List<PickupDto>,
     unreadNotifications: Int,
     unreadChats: Int,
     onRequestPickup: () -> Unit,
@@ -63,7 +63,7 @@ fun HomeScreen(
                         BadgedBox(
                             badge = {
                                 if (unreadChats > 0) {
-                                    Badge(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.Carbon) {
+                                    Badge(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.PureWhite) {
                                         Text(unreadChats.toString())
                                     }
                                 }
@@ -76,7 +76,7 @@ fun HomeScreen(
                         BadgedBox(
                             badge = {
                                 if (unreadNotifications > 0) {
-                                    Badge(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.Carbon) {
+                                    Badge(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.PureWhite) {
                                         Text(unreadNotifications.toString())
                                     }
                                 }
@@ -149,27 +149,27 @@ fun HomeScreen(
                     Text(
                         text = "UNIVERSAL RECYCLING SOLUTIONS",
                         style = MaterialTheme.typography.labelSmall,
-                        color = GoScrapColors.EcoGreenDark,
+                        color = GoScrapColors.EcoGreenMutedBg,
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "Recycle Today.\nBuild a Better Tomorrow.",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = GoScrapColors.Carbon,
+                        color = GoScrapColors.PureWhite,
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = "Schedule a doorstep scrap pickup or coordinate bulk collection with our Chennai operations team.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = GoScrapColors.EcoGreenDark,
+                        color = GoScrapColors.PureWhite.copy(alpha = 0.9f),
                     )
                     Spacer(Modifier.height(14.dp))
                     Button(
                         onClick = onRequestPickup,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = GoScrapColors.Carbon,
+                            containerColor = GoScrapColors.PureWhite,
                             contentColor = GoScrapColors.EcoGreen,
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -334,13 +334,13 @@ private fun ServiceTile(
 
 @Composable
 private fun RecentPickupCard(
-    pickup: PickupEntity,
+    pickup: PickupDto,
     onClick: () -> Unit,
 ) {
     val statusColor = when (pickup.status) {
-        "completed" -> GoScrapColors.EcoGreen
-        "scheduled", "in_progress" -> GoScrapColors.InfoBlue
-        "cancelled" -> GoScrapColors.ErrorCoral
+        "COMPLETED" -> GoScrapColors.EcoGreen
+        "ASSIGNED", "ACCEPTED", "IN_PROGRESS", "VERIFIED" -> GoScrapColors.InfoBlue
+        "CANCELLED" -> GoScrapColors.ErrorCoral
         else -> GoScrapColors.WarningAmber
     }
     Card(
@@ -360,21 +360,21 @@ private fun RecentPickupCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = pickup.materialsCsv,
+                    text = "${pickup.pickupCode} • ${pickup.items.joinToString(", ") { it.material?.name ?: "Scrap" }}",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "${pickup.preferredDate} \u2022 ${pickup.timeWindow}",
+                    text = "${pickup.scheduledDate.take(10)} \u2022 ${pickup.timeWindowLabel}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.width(10.dp))
             StatusPill(
-                label = if (pickup.syncPending) "QUEUED" else pickup.status.replace("_", " "),
+                label = pickup.status.replace("_", " "),
                 color = statusColor,
             )
         }

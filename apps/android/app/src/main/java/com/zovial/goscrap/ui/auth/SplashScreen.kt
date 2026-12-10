@@ -43,7 +43,7 @@ fun SplashScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(GoScrapColors.Carbon)
+            .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(24.dp),
     ) {
@@ -72,7 +72,7 @@ fun SplashScreen(
             Text(
                 text = "GO SCRAP",
                 style = MaterialTheme.typography.displaySmall,
-                color = GoScrapColors.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(Modifier.height(6.dp))
@@ -85,7 +85,7 @@ fun SplashScreen(
             LinearProgressIndicator(
                 modifier = Modifier.width(160.dp),
                 color = GoScrapColors.EcoGreen,
-                trackColor = GoScrapColors.Line,
+                trackColor = MaterialTheme.colorScheme.outline,
             )
         }
 
@@ -96,13 +96,13 @@ fun SplashScreen(
             Text(
                 text = backendStatus,
                 style = MaterialTheme.typography.labelSmall,
-                color = GoScrapColors.SoftMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "ZOVIAL IMPERIUM PRIVATE LIMITED // CHENNAI",
                 style = MaterialTheme.typography.labelSmall,
-                color = GoScrapColors.SoftMuted,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

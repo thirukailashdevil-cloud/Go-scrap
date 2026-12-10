@@ -37,6 +37,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="goscrap_updates" />
+
         <service
             android:name=".notifications.GoScrapFirebaseMessagingService"
             android:exported="false">

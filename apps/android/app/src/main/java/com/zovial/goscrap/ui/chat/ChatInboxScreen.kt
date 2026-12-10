@@ -79,7 +79,7 @@ fun ChatInboxScreen(
                     )
                 }
                 StatusPill(
-                    label = if (isSseConnected) "LIVE SSE" else "SYNCING",
+                    label = if (isSseConnected) "SOCKET.IO" else "CONNECTING",
                     color = if (isSseConnected) GoScrapColors.EcoGreen else GoScrapColors.WarningAmber,
                 )
                 IconButton(
@@ -251,7 +251,7 @@ private fun ConversationRow(
                             Text(
                                 text = conversation.unreadCount.toString(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GoScrapColors.Carbon,
+                                color = GoScrapColors.PureWhite,
                                 fontWeight = FontWeight.Bold,
                             )
                         }

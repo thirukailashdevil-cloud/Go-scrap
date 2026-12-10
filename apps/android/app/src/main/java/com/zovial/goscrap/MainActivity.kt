@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -24,8 +25,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.google.firebase.messaging.FirebaseMessaging
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.core.theme.GoScrapTheme
+import com.zovial.goscrap.data.local.UserRole
+import com.zovial.goscrap.ui.admin.AdminDashboardScreen
+import com.zovial.goscrap.ui.admin.AdminManageScreen
+import com.zovial.goscrap.ui.admin.AdminPickupsScreen
+import com.zovial.goscrap.ui.admin.AdminViewModel
+import com.zovial.goscrap.ui.agent.AgentJobsScreen
+import com.zovial.goscrap.ui.agent.AgentViewModel
 import com.zovial.goscrap.ui.auth.AuthViewModel
 import com.zovial.goscrap.ui.auth.LoginScreen
 import com.zovial.goscrap.ui.auth.OnboardingScreen
@@ -41,6 +50,7 @@ import com.zovial.goscrap.ui.navigation.Routes
 import com.zovial.goscrap.ui.pickups.PickupViewModel
 import com.zovial.goscrap.ui.pickups.PickupsScreen
 import com.zovial.goscrap.ui.profile.*
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
@@ -51,8 +61,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(GoScrapColors.Carbon.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(GoScrapColors.Carbon.toArgb()),
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -70,18 +86,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             val authViewModel = remember { AuthViewModel(container) }
             val pickupViewModel = remember { PickupViewModel(container) }
+            val agentViewModel = remember { AgentViewModel(container) }
+            val adminViewModel = remember { AdminViewModel(container) }
             val chatViewModel = remember { ChatViewModel(container) }
             val profileViewModel = remember { ProfileViewModel(container) }
 
             val session by authViewModel.session.collectAsStateWithLifecycle()
             val authState by authViewModel.uiState.collectAsStateWithLifecycle()
             val isOnline by container.networkMonitor.isOnline.collectAsStateWithLifecycle()
-            val pickups by pickupViewModel.pickups.collectAsStateWithLifecycle()
             val pickupUiState by pickupViewModel.uiState.collectAsStateWithLifecycle()
+            val agentUiState by agentViewModel.uiState.collectAsStateWithLifecycle()
+            val adminUiState by adminViewModel.uiState.collectAsStateWithLifecycle()
             val conversations by chatViewModel.conversations.collectAsStateWithLifecycle()
             val unreadChats by chatViewModel.totalUnread.collectAsStateWithLifecycle()
             val chatUiState by chatViewModel.uiState.collectAsStateWithLifecycle()
-            val isSseConnected by chatViewModel.isSseConnected.collectAsStateWithLifecycle()
+            val isSocketConnected by chatViewModel.isSseConnected.collectAsStateWithLifecycle()
             val notifications by profileViewModel.notifications.collectAsStateWithLifecycle()
             val unreadNotifications by profileViewModel.unreadNotifications.collectAsStateWithLifecycle()
             val profileUiState by profileViewModel.uiState.collectAsStateWithLifecycle()
@@ -89,12 +108,27 @@ class MainActivity : ComponentActivity() {
             var selectedMaterialCode by remember { mutableStateOf<String?>(null) }
             var preselectedPickupMaterial by remember { mutableStateOf<String?>(null) }
 
-            LaunchedEffect(session.isLoggedIn) {
+            val coroutineScope = rememberCoroutineScope()
+
+            LaunchedEffect(session.isLoggedIn, session.role) {
                 if (session.isLoggedIn) {
                     chatViewModel.startRealtime()
-                    pickupViewModel.refresh()
                     profileViewModel.refreshProfile()
                     profileViewModel.refreshNotifications()
+                    runCatching {
+                        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                            if (!token.isNullOrBlank()) {
+                                coroutineScope.launch {
+                                    container.authRepository.updateFcmToken(token)
+                                }
+                            }
+                        }
+                    }
+                    when (session.role) {
+                        UserRole.CUSTOMER -> pickupViewModel.refresh()
+                        UserRole.PICKUP_AGENT -> agentViewModel.refresh()
+                        UserRole.ADMIN -> adminViewModel.refreshAll()
+                    }
                 } else {
                     chatViewModel.stopRealtime()
                 }
@@ -103,8 +137,28 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(isOnline, session.isLoggedIn) {
                 if (isOnline && session.isLoggedIn) {
                     container.chatRepository.syncPendingMessages()
-                    container.pickupRepository.syncPendingPickups()
                 }
+            }
+
+            LaunchedEffect(session.darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (session.darkTheme) {
+                        SystemBarStyle.dark(GoScrapColors.Carbon.toArgb())
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                        )
+                    },
+                    navigationBarStyle = if (session.darkTheme) {
+                        SystemBarStyle.dark(GoScrapColors.Carbon.toArgb())
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT,
+                        )
+                    },
+                )
             }
 
             GoScrapTheme(darkTheme = session.darkTheme) {
@@ -112,17 +166,30 @@ class MainActivity : ComponentActivity() {
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
 
+                val homeForRole: (UserRole) -> String = { role ->
+                    when (role) {
+                        UserRole.CUSTOMER -> Routes.HOME
+                        UserRole.PICKUP_AGENT -> Routes.AGENT_JOBS
+                        UserRole.ADMIN -> Routes.ADMIN_DASHBOARD
+                    }
+                }
+
                 val bottomNavRoutes = setOf(
                     Routes.HOME,
                     Routes.MATERIALS,
                     Routes.PICKUP,
+                    Routes.AGENT_JOBS,
+                    Routes.ADMIN_DASHBOARD,
+                    Routes.ADMIN_PICKUPS,
+                    Routes.ADMIN_MANAGE,
                     Routes.CHAT,
                     Routes.PROFILE,
                 )
 
                 val navigateTab: (String) -> Unit = { target ->
+                    val rootTab = homeForRole(session.role)
                     navController.navigate(target) {
-                        popUpTo(Routes.HOME) { saveState = true }
+                        popUpTo(rootTab) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
                     }
@@ -138,7 +205,7 @@ class MainActivity : ComponentActivity() {
                                 backendStatus = authState.backendStatus,
                                 onFinished = {
                                     val target = when {
-                                        session.isLoggedIn -> Routes.HOME
+                                        session.isLoggedIn -> homeForRole(session.role)
                                         !session.onboardingCompleted -> Routes.ONBOARDING
                                         else -> Routes.LOGIN
                                     }
@@ -164,13 +231,13 @@ class MainActivity : ComponentActivity() {
                             LoginScreen(
                                 state = authState,
                                 onLogin = { email, pass ->
-                                    authViewModel.login(email, pass) {
-                                        navController.navigate(Routes.HOME) {
+                                    authViewModel.login(email, pass) { role ->
+                                        navController.navigate(homeForRole(role)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
-                                onForgotPassword = { authViewModel.requestPasswordReset(it) },
+                                onRetryHealth = { authViewModel.verifyBackend() },
                                 onNavigateRegister = {
                                     authViewModel.clearMessages()
                                     navController.navigate(Routes.REGISTER)
@@ -182,9 +249,9 @@ class MainActivity : ComponentActivity() {
                         composable(Routes.REGISTER) {
                             RegisterScreen(
                                 state = authState,
-                                onRegister = { name, email, phone, city, pass, confirm ->
-                                    authViewModel.register(name, email, phone, city, pass, confirm) {
-                                        navController.navigate(Routes.HOME) {
+                                onRegister = { name, email, phone, pass, confirm ->
+                                    authViewModel.register(name, email, phone, pass, confirm) { role ->
+                                        navController.navigate(homeForRole(role)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
@@ -194,14 +261,13 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        // --- CUSTOMER FLOWS ---
                         composable(Routes.HOME) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                            ) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 HomeScreen(
                                     session = session,
                                     isOnline = isOnline,
-                                    recentPickups = pickups,
+                                    recentPickups = pickupUiState.pickups,
                                     unreadNotifications = unreadNotifications,
                                     unreadChats = unreadChats,
                                     onRequestPickup = { navigateTab(Routes.PICKUP) },
@@ -219,9 +285,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(Routes.MATERIALS) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                            ) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 MaterialsScreen(
                                     initialSelectedCode = selectedMaterialCode,
                                     onScheduleWithMaterial = { mat ->
@@ -233,36 +297,105 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(Routes.PICKUP) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                            ) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 PickupsScreen(
                                     session = session,
-                                    pickups = pickups,
                                     uiState = pickupUiState,
                                     preselectedMaterial = preselectedPickupMaterial,
                                     onConsumePreselectedMaterial = { preselectedPickupMaterial = null },
-                                    onSubmit = { mats, addr, city, phone, date, win, notes, photo ->
+                                    onSubmit = { weights, addrId, addrSnap, citySnap, pinSnap, slotId, slotLabel, date, notes, photos ->
                                         pickupViewModel.submitPickup(
-                                            mats, addr, city, phone, date, win, notes, photo,
+                                            weights, addrId, addrSnap, citySnap, pinSnap, slotId, slotLabel, date, notes, photos,
                                             onSuccess = {},
                                         )
                                     },
                                     onRefresh = { pickupViewModel.refresh() },
                                     onCancelPickup = { pickupViewModel.cancelPickup(it) },
+                                    onSubmitReview = { id, rating, comment ->
+                                        pickupViewModel.submitReview(id, rating, comment)
+                                    },
+                                    onOpenPickupChat = { pickupId ->
+                                        chatViewModel.openPickupConversation(pickupId) { convId ->
+                                            navController.navigate(Routes.chatDetail(convId))
+                                        }
+                                    },
                                     onClearMessages = { pickupViewModel.clearMessages() },
                                 )
                             }
                         }
 
+                        // --- PICKUP AGENT FLOWS ---
+                        composable(Routes.AGENT_JOBS) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                                AgentJobsScreen(
+                                    uiState = agentUiState,
+                                    onRefresh = { agentViewModel.refresh() },
+                                    onAccept = { agentViewModel.accept(it) },
+                                    onStart = { agentViewModel.start(it) },
+                                    onVerify = { id, weights, notes -> agentViewModel.verify(id, weights, notes) },
+                                    onUploadWastePhoto = { id, uri -> agentViewModel.uploadWastePhoto(id, uri) },
+                                    onComplete = { agentViewModel.complete(it) },
+                                    onOpenChat = { pickupId ->
+                                        chatViewModel.openPickupConversation(pickupId) { convId ->
+                                            navController.navigate(Routes.chatDetail(convId))
+                                        }
+                                    },
+                                )
+                            }
+                        }
+
+                        // --- ADMIN FLOWS ---
+                        composable(Routes.ADMIN_DASHBOARD) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                                AdminDashboardScreen(
+                                    uiState = adminUiState,
+                                    onRefresh = { adminViewModel.refreshAll() },
+                                    onGoPickups = { navigateTab(Routes.ADMIN_PICKUPS) },
+                                    onGoManage = { navigateTab(Routes.ADMIN_MANAGE) },
+                                )
+                            }
+                        }
+
+                        composable(Routes.ADMIN_PICKUPS) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                                AdminPickupsScreen(
+                                    uiState = adminUiState,
+                                    onRefresh = { adminViewModel.refreshAll() },
+                                    onAssignAgent = { pickupId, agentId ->
+                                        adminViewModel.assignAgent(pickupId, agentId)
+                                    },
+                                )
+                            }
+                        }
+
+                        composable(Routes.ADMIN_MANAGE) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                                AdminManageScreen(
+                                    uiState = adminUiState,
+                                    onRefresh = { adminViewModel.refreshAll() },
+                                    onCreateAgent = { name, email, phone, pass ->
+                                        adminViewModel.createAgent(name, email, phone, pass)
+                                    },
+                                    onToggleUserStatus = { id, active ->
+                                        adminViewModel.toggleUserStatus(id, active)
+                                    },
+                                    onUpdateMaterialRate = { mat, rate ->
+                                        adminViewModel.updateMaterialRate(mat, rate)
+                                    },
+                                    onResolveComplaint = { id, res ->
+                                        adminViewModel.resolveComplaint(id, res)
+                                    },
+                                )
+                            }
+                        }
+
+                        // --- SHARED CHAT & PROFILE FLOWS ---
                         composable(Routes.CHAT) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                            ) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 ChatInboxScreen(
                                     conversations = conversations,
                                     uiState = chatUiState,
-                                    isSseConnected = isSseConnected,
+                                    isSseConnected = isSocketConnected,
                                     onRefresh = { chatViewModel.refreshConversations() },
                                     onSearchMembers = { chatViewModel.searchMembers(it) },
                                     onOpenConversation = { id -> navController.navigate(Routes.chatDetail(id)) },
@@ -311,17 +444,16 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(Routes.PROFILE) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
-                            ) {
+                            Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 ProfileScreen(
                                     session = session,
                                     uiState = profileUiState,
                                     unreadNotifications = unreadNotifications,
-                                    onUpdateProfile = { name, phone, address, city ->
-                                        profileViewModel.updateProfile(name, phone, address, city)
+                                    onUpdateProfile = { name, phone ->
+                                        profileViewModel.updateProfile(name, phone)
                                     },
                                     onUploadAvatar = { profileViewModel.uploadAvatar(it) },
+                                    onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
                                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                     onOpenSupport = { navController.navigate(Routes.SUPPORT) },
@@ -335,6 +467,20 @@ class MainActivity : ComponentActivity() {
                                     onClearMessages = { profileViewModel.clearMessages() },
                                 )
                             }
+                        }
+
+                        composable(Routes.ADDRESSES) {
+                            AddressesScreen(
+                                addresses = profileUiState.addresses,
+                                uiState = profileUiState,
+                                onBack = { navController.popBackStack() },
+                                onLoad = { profileViewModel.loadAddresses() },
+                                onCreate = { label, line1, city, pin ->
+                                    profileViewModel.createAddress(label, line1, city, pin)
+                                },
+                                onSetDefault = { profileViewModel.setDefaultAddress(it) },
+                                onDelete = { profileViewModel.deleteAddress(it) },
+                            )
                         }
 
                         composable(Routes.NOTIFICATIONS) {
@@ -369,6 +515,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 MainScaffold(
+                    role = session.role,
                     showBottomBar = currentRoute in bottomNavRoutes,
                     currentRoute = currentRoute,
                     unreadChats = unreadChats,

@@ -3,11 +3,11 @@
     <style name="Theme.GoScrap" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:windowBackground">#090A09</item>
+        <item name="android:windowBackground">#F7FAF8</item>
     </style>
 
     <style name="Theme.GoScrap.Splash" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#090A09</item>
+        <item name="windowSplashScreenBackground">#FFFFFF</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.GoScrap</item>
     </style>

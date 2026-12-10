@@ -4,16 +4,20 @@ import android.content.Context
 import com.zovial.goscrap.BuildConfig
 import com.zovial.goscrap.core.util.NetworkMonitor
 import com.zovial.goscrap.data.local.SessionStore
+import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.db.GoScrapDatabase
-import com.zovial.goscrap.data.remote.PocketBaseApi
-import com.zovial.goscrap.data.remote.RealtimeSseClient
+import com.zovial.goscrap.data.remote.GoScrapApi
+import com.zovial.goscrap.data.remote.SocketIoChatClient
+import com.zovial.goscrap.data.remote.dto.RefreshRequestDto
+import com.zovial.goscrap.data.repository.AdminRepository
 import com.zovial.goscrap.data.repository.AuthRepository
+import com.zovial.goscrap.data.repository.CatalogRepository
 import com.zovial.goscrap.data.repository.ChatRepository
 import com.zovial.goscrap.data.repository.NotificationRepository
 import com.zovial.goscrap.data.repository.PickupRepository
-import com.zovial.goscrap.data.repository.SupportRepository
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import okhttp3.Authenticator
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -32,10 +36,53 @@ class AppContainer(context: Context) {
         explicitNulls = false
     }
 
+    private val refreshClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val refreshApi: GoScrapApi by lazy {
+        Retrofit.Builder()
+            .baseUrl(BuildConfig.API_BASE_URL)
+            .client(refreshClient)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(GoScrapApi::class.java)
+    }
+
+    private val tokenAuthenticator = Authenticator { _, response ->
+        if (response.request.header("X-Refresh-Attempted") != null) return@Authenticator null
+        val refreshToken = sessionStore.fastRefreshToken()
+        if (refreshToken.isBlank()) return@Authenticator null
+
+        val refreshed = runBlocking {
+            runCatching {
+                val auth = refreshApi.refresh(RefreshRequestDto(refreshToken))
+                sessionStore.saveAuth(
+                    token = auth.accessToken,
+                    refreshToken = auth.refreshToken,
+                    role = UserRole.fromApi(auth.user.role),
+                    userId = auth.user.id,
+                    email = auth.user.email,
+                    name = auth.user.fullName,
+                    avatar = auth.user.avatarUrl.orEmpty(),
+                    phone = auth.user.phone.orEmpty(),
+                )
+                auth.accessToken
+            }.getOrNull()
+        } ?: return@Authenticator null
+
+        response.request.newBuilder()
+            .header("Authorization", "Bearer $refreshed")
+            .header("X-Refresh-Attempted", "1")
+            .build()
+    }
+
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .authenticator(tokenAuthenticator)
         .addInterceptor { chain ->
             val token = sessionStore.fastToken()
             val builder = chain.request().newBuilder()
@@ -50,24 +97,25 @@ class AppContainer(context: Context) {
                 addInterceptor(
                     HttpLoggingInterceptor().apply {
                         level = HttpLoggingInterceptor.Level.BASIC
-                    }
+                    },
                 )
             }
         }
         .build()
 
     private val retrofit: Retrofit = Retrofit.Builder()
-        .baseUrl(BuildConfig.POCKETBASE_BASE_URL)
+        .baseUrl(BuildConfig.API_BASE_URL)
         .client(okHttpClient)
         .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
         .build()
 
-    val api: PocketBaseApi = retrofit.create(PocketBaseApi::class.java)
-    val sseClient = RealtimeSseClient(okHttpClient, api, json)
+    val api: GoScrapApi = retrofit.create(GoScrapApi::class.java)
+    val socketClient = SocketIoChatClient(json)
 
     val authRepository = AuthRepository(context, api, sessionStore, database)
+    val catalogRepository = CatalogRepository(api)
     val pickupRepository = PickupRepository(context, api, database, sessionStore)
-    val chatRepository = ChatRepository(context, api, database, sessionStore, sseClient, json)
+    val chatRepository = ChatRepository(context, api, database, sessionStore, socketClient)
     val notificationRepository = NotificationRepository(api, database, sessionStore)
-    val supportRepository = SupportRepository(api, sessionStore)
+    val adminRepository = AdminRepository(api)
 }

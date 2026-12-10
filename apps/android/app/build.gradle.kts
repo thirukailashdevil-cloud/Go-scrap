@@ -1,8 +1,9 @@
-﻿plugins {
+plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services)
 }
 
 android {
@@ -16,6 +17,8 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
+        buildConfigField("String", "API_BASE_URL", "\"http://192.168.1.7:3000/api/v1/\"")
+        buildConfigField("String", "SOCKET_URL", "\"http://192.168.1.7:3000\"")
         buildConfigField("String", "POCKETBASE_BASE_URL", "\"https://zovial.in/hcgi/platform/\"")
         buildConfigField("String", "SUPPORT_EMAIL", "\"zovialprivatelimited@gmail.com\"")
         buildConfigField("String", "CONTACT_PHONE", "\"+917092629836\"")
@@ -23,14 +26,25 @@ android {
     }
 
     buildTypes {
+        val onlineApiUrl = (project.findProperty("GOSCRAP_API_URL") as String?)
+        val onlineSocketUrl = (project.findProperty("GOSCRAP_SOCKET_URL") as String?)
+
         debug {
             // Keep Play Store installation untouched on the paired physical device.
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
+            val apiUrl = onlineApiUrl ?: "http://192.168.1.7:3000/api/v1/"
+            val socketUrl = onlineSocketUrl ?: "http://192.168.1.7:3000"
+            buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
+            buildConfigField("String", "SOCKET_URL", "\"$socketUrl\"")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            val apiUrl = onlineApiUrl ?: "https://goscrap-api.onrender.com/api/v1/"
+            val socketUrl = onlineSocketUrl ?: "https://goscrap-api.onrender.com"
+            buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
+            buildConfigField("String", "SOCKET_URL", "\"$socketUrl\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -91,4 +105,7 @@ dependencies {
     implementation(libs.coil.network.okhttp)
 
     implementation(libs.firebase.messaging)
+    implementation(libs.socket.io.client) {
+        exclude(group = "org.json", module = "json")
+    }
 }

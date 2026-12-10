@@ -28,8 +28,10 @@ import androidx.compose.ui.unit.dp
 import com.zovial.goscrap.BuildConfig
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.core.util.PbHelpers
+import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.UserSession
 import com.zovial.goscrap.data.local.db.NotificationEntity
+import com.zovial.goscrap.data.remote.dto.AddressDto
 import com.zovial.goscrap.ui.components.EmptyStateCard
 import com.zovial.goscrap.ui.components.SectionHeader
 import com.zovial.goscrap.ui.components.StatusPill
@@ -40,8 +42,9 @@ fun ProfileScreen(
     session: UserSession,
     uiState: ProfileUiState,
     unreadNotifications: Int,
-    onUpdateProfile: (name: String, phone: String, address: String, city: String) -> Unit,
+    onUpdateProfile: (name: String, phone: String) -> Unit,
     onUploadAvatar: (Uri) -> Unit,
+    onOpenAddresses: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -52,8 +55,6 @@ fun ProfileScreen(
     var showLogoutDialog by remember { mutableStateOf(false) }
     var name by remember(session.name) { mutableStateOf(session.name) }
     var phone by remember(session.phone) { mutableStateOf(session.phone) }
-    var address by remember(session.address) { mutableStateOf(session.address) }
-    var city by remember(session.city) { mutableStateOf(session.city.ifBlank { "Chennai" }) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -135,27 +136,25 @@ fun ProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
                         OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Default pickup address") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                         Button(
                             onClick = {
-                                onUpdateProfile(name, phone, address, city)
+                                onUpdateProfile(name, phone)
                                 editing = false
                             },
                             enabled = !uiState.isSaving,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = GoScrapColors.EcoGreen,
-                                contentColor = GoScrapColors.Carbon,
+                                contentColor = GoScrapColors.PureWhite,
                             ),
                         ) {
                             Text("SAVE PROFILE", fontWeight = FontWeight.Bold)
                         }
                     } else {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        InfoLine("Role", session.role.label)
                         InfoLine("Phone", session.phone.ifBlank { "Not set" })
-                        InfoLine("City", session.city.ifBlank { "Chennai" })
-                        InfoLine("Address", session.address.ifBlank { "Not set" })
+                        InfoLine("Saved Addresses", "${uiState.addresses.size} saved")
                     }
 
                     if (uiState.error != null) {
@@ -176,6 +175,15 @@ fun ProfileScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Column {
+                    if (session.role == UserRole.CUSTOMER) {
+                        ProfileMenuRow(
+                            icon = Icons.Outlined.LocationOn,
+                            title = "Saved Addresses",
+                            subtitle = "${uiState.addresses.size} pickup addresses",
+                            onClick = onOpenAddresses,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    }
                     ProfileMenuRow(
                         icon = Icons.Outlined.Notifications,
                         title = "Notifications",
@@ -366,9 +374,10 @@ fun SettingsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PRIVACY & TRANSPORT SECURITY", style = MaterialTheme.typography.labelMedium, color = GoScrapColors.EcoGreen)
-                        InfoLine("Backend", BuildConfig.POCKETBASE_BASE_URL)
-                        InfoLine("Transport", "HTTPS TLS enforced (cleartext disabled)")
+                        Text("BACKEND & TRANSPORT", style = MaterialTheme.typography.labelMedium, color = GoScrapColors.EcoGreen)
+                        InfoLine("REST API", BuildConfig.API_BASE_URL)
+                        InfoLine("Socket.IO", BuildConfig.SOCKET_URL)
+                        InfoLine("Transport", if (BuildConfig.DEBUG) "Debug HTTP LAN allowed (Release uses HTTPS)" else "HTTPS TLS enforced")
                         InfoLine("Local Cache", "Room SQLite + DataStore Preferences (cleared on sign-out)")
                         InfoLine("App Package", BuildConfig.APPLICATION_ID)
                     }
@@ -504,7 +513,7 @@ fun SupportScreen(
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = GoScrapColors.EcoGreen,
-                                contentColor = GoScrapColors.Carbon,
+                                contentColor = GoScrapColors.PureWhite,
                             ),
                         ) {
                             Text("SUBMIT TICKET", fontWeight = FontWeight.Bold)
@@ -529,8 +538,11 @@ fun SupportScreen(
                                 Text(ticket.subject, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                 StatusPill(label = ticket.status, color = GoScrapColors.EcoGreen)
                             }
-                            Text(ticket.category, style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
-                            Text(ticket.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(ticket.ticketCode, style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
+                            Text(ticket.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (!ticket.adminResolution.isNullOrBlank()) {
+                                Text("Resolution: ${ticket.adminResolution}", style = MaterialTheme.typography.bodyMedium, color = GoScrapColors.EcoGreen)
+                            }
                         }
                     }
                 }

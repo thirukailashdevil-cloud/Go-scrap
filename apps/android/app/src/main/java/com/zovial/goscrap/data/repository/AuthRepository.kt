@@ -1,24 +1,20 @@
-﻿package com.zovial.goscrap.data.repository
+package com.zovial.goscrap.data.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.app.NotificationManagerCompat
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.SessionStore
+import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.UserSession
-import com.zovial.goscrap.data.local.db.CachedUserEntity
 import com.zovial.goscrap.data.local.db.GoScrapDatabase
-import com.zovial.goscrap.data.remote.PocketBaseApi
-import com.zovial.goscrap.data.remote.dto.AuthLoginRequest
-import com.zovial.goscrap.data.remote.dto.AuthRegisterRequest
-import com.zovial.goscrap.data.remote.dto.PasswordResetRequest
-import com.zovial.goscrap.data.remote.dto.UserDto
-import com.zovial.goscrap.data.remote.dto.UserProfilePatchRequest
+import com.zovial.goscrap.data.remote.GoScrapApi
+import com.zovial.goscrap.data.remote.dto.*
 import kotlinx.coroutines.flow.Flow
-import java.time.Instant
 
 class AuthRepository(
     private val context: Context,
-    private val api: PocketBaseApi,
+    private val api: GoScrapApi,
     private val sessionStore: SessionStore,
     private val db: GoScrapDatabase,
 ) {
@@ -26,184 +22,111 @@ class AuthRepository(
 
     suspend fun checkHealth(): Result<String> = runCatching {
         val res = api.health()
-        res.message.ifBlank { "Healthy" }
+        "${res.service} (${res.status})"
     }
 
     suspend fun login(email: String, password: String): Result<UserDto> = runCatching {
-        val resp = api.login(AuthLoginRequest(identity = email.trim(), password = password))
-        persistUserAuth(resp.token, resp.record)
-        runCatching { setOnlineStatus(true) }
-        resp.record
+        val resp = api.login(LoginRequestDto(email = email.trim(), password = password))
+        persistAuth(resp)
+        resp.user
     }
 
     suspend fun register(
         name: String,
         email: String,
         phone: String,
-        city: String,
         password: String,
     ): Result<UserDto> = runCatching {
-        api.register(
-            AuthRegisterRequest(
+        val resp = api.register(
+            RegisterRequestDto(
                 email = email.trim(),
                 password = password,
-                passwordConfirm = password,
-                name = name.trim(),
-                phone = phone.trim(),
-                city = city.trim().ifBlank { "Chennai" },
-            )
+                fullName = name.trim(),
+                phone = phone.trim().ifBlank { null },
+            ),
         )
-        val resp = api.login(AuthLoginRequest(identity = email.trim(), password = password))
-        persistUserAuth(resp.token, resp.record)
-        resp.record
-    }
-
-    suspend fun refreshSession(): Result<UserDto> = runCatching {
-        val resp = api.refreshAuth()
-        persistUserAuth(resp.token, resp.record)
-        resp.record
-    }
-
-    suspend fun requestPasswordReset(email: String): Result<Unit> = runCatching {
-        val res = api.requestPasswordReset(PasswordResetRequest(email.trim()))
-        if (!res.isSuccessful) {
-            error("HTTP ${res.code()}")
-        }
+        persistAuth(resp)
+        resp.user
     }
 
     suspend fun fetchProfile(): Result<UserDto> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn) { "Not signed in" }
-        val user = api.getUser(session.userId)
-        val avatarUrl = PbHelpers.fileUrl(user.collectionId.ifBlank { "_pb_users_auth_" }, user.id, user.avatar)
+        val user = api.me()
         sessionStore.updateProfile(
-            name = user.name,
-            avatar = avatarUrl,
-            phone = user.phone,
-            address = user.address,
-            city = user.city,
+            name = user.fullName,
+            avatar = user.avatarUrl.orEmpty(),
+            phone = user.phone.orEmpty(),
         )
         user
     }
 
-    suspend fun updateProfile(
-        name: String,
-        phone: String,
-        address: String,
-        city: String,
-    ): Result<UserDto> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn) { "Not signed in" }
-        val updated = api.updateUserProfile(
-            session.userId,
-            UserProfilePatchRequest(
-                name = name.trim(),
-                phone = phone.trim(),
-                address = address.trim(),
-                city = city.trim(),
+    suspend fun updateProfile(name: String, phone: String): Result<UserDto> = runCatching {
+        val user = api.updateProfile(
+            UpdateProfileRequestDto(
+                fullName = name.trim(),
+                phone = phone.trim().ifBlank { null },
             ),
         )
-        val avatarUrl = PbHelpers.fileUrl(updated.collectionId.ifBlank { "_pb_users_auth_" }, updated.id, updated.avatar)
         sessionStore.updateProfile(
-            name = updated.name,
-            avatar = avatarUrl,
-            phone = updated.phone,
-            address = updated.address,
-            city = updated.city,
+            name = user.fullName,
+            avatar = user.avatarUrl.orEmpty(),
+            phone = user.phone.orEmpty(),
         )
-        updated
+        user
     }
 
     suspend fun uploadAvatar(uri: Uri): Result<UserDto> = runCatching {
-        val session = sessionStore.current()
-        require(session.isLoggedIn) { "Not signed in" }
-        val part = PbHelpers.uriToMultipart(context, uri, "avatar", "avatar.jpg")
+        val part = PbHelpers.uriToMultipart(context, uri, "file", "avatar.jpg")
             ?: error("Could not read selected image")
-        val updated = api.updateUserAvatar(session.userId, part)
-        val avatarUrl = PbHelpers.fileUrl(updated.collectionId.ifBlank { "_pb_users_auth_" }, updated.id, updated.avatar)
+        val user = api.uploadAvatar(part)
         sessionStore.updateProfile(
-            name = updated.name,
-            avatar = avatarUrl,
-            phone = updated.phone,
-            address = updated.address,
-            city = updated.city,
+            name = user.fullName,
+            avatar = user.avatarUrl.orEmpty(),
+            phone = user.phone.orEmpty(),
         )
-        updated
+        user
     }
 
     suspend fun updateFcmToken(token: String) {
-        val session = sessionStore.current()
-        if (!session.isLoggedIn || token.isBlank()) return
-        runCatching {
-            api.updateUserProfile(session.userId, UserProfilePatchRequest(fcmToken = token))
-        }
-    }
-
-    suspend fun setOnlineStatus(online: Boolean) {
+        if (token.isBlank()) return
         val session = sessionStore.current()
         if (!session.isLoggedIn) return
-        runCatching {
-            api.updateUserProfile(
-                session.userId,
-                UserProfilePatchRequest(
-                    isOnline = online,
-                    lastSeen = Instant.now().toString(),
-                ),
-            )
-        }
+        runCatching { api.updateFcmToken(UpdateFcmTokenRequestDto(token)) }
     }
 
-    suspend fun searchUsers(query: String): Result<List<CachedUserEntity>> = runCatching {
-        val session = sessionStore.current()
-        val filter = if (query.isBlank()) {
-            "id != '${session.userId}'"
-        } else {
-            val safe = query.trim().replace("'", "")
-            "id != '${session.userId}' && (name ~ '$safe' || city ~ '$safe')"
-        }
-        val list = api.listUsers(page = 1, perPage = 30, filter = filter)
-        val entities = list.items.map { u ->
-            CachedUserEntity(
-                id = u.id,
-                name = u.name.ifBlank { "GO SCRAP Member" },
-                avatarUrl = PbHelpers.fileUrl(u.collectionId.ifBlank { "_pb_users_auth_" }, u.id, u.avatar),
-                city = u.city,
-                isOnline = u.isOnline,
-                lastSeen = u.lastSeen,
-                updatedAt = System.currentTimeMillis(),
-            )
-        }
-        db.userDao().upsertAll(entities)
-        entities
+    suspend fun completeOnboarding() {
+        sessionStore.setOnboardingCompleted()
     }
 
-    suspend fun completeOnboarding() = sessionStore.setOnboardingCompleted()
+    suspend fun setDarkTheme(enabled: Boolean) {
+        sessionStore.setDarkTheme(enabled)
+    }
 
-    suspend fun setDarkTheme(enabled: Boolean) = sessionStore.setDarkTheme(enabled)
-
-    suspend fun setNotificationsEnabled(enabled: Boolean) = sessionStore.setNotificationsEnabled(enabled)
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        sessionStore.setNotificationsEnabled(enabled)
+    }
 
     suspend fun logout() {
-        runCatching { setOnlineStatus(false) }
+        val refresh = sessionStore.fastRefreshToken()
+        runCatching { api.logout(LogoutRequestDto(refreshToken = refresh.ifBlank { null })) }
         sessionStore.clearAuth()
+        db.userDao().clear()
         db.pickupDao().clear()
         db.conversationDao().clear()
         db.messageDao().clear()
         db.notificationDao().clear()
-        db.userDao().clear()
+        runCatching { NotificationManagerCompat.from(context).cancelAll() }
     }
 
-    private suspend fun persistUserAuth(token: String, user: UserDto) {
-        val avatarUrl = PbHelpers.fileUrl(user.collectionId.ifBlank { "_pb_users_auth_" }, user.id, user.avatar)
+    private suspend fun persistAuth(resp: AuthResponseDto) {
         sessionStore.saveAuth(
-            token = token,
-            userId = user.id,
-            email = user.email,
-            name = user.name,
-            avatar = avatarUrl,
-            phone = user.phone,
-            address = user.address,
-            city = user.city,
+            token = resp.accessToken,
+            refreshToken = resp.refreshToken,
+            role = UserRole.fromApi(resp.user.role),
+            userId = resp.user.id,
+            email = resp.user.email,
+            name = resp.user.fullName,
+            avatar = resp.user.avatarUrl.orEmpty(),
+            phone = resp.user.phone.orEmpty(),
         )
     }
 }

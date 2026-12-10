@@ -1,9 +1,10 @@
-﻿package com.zovial.goscrap.ui.auth
+package com.zovial.goscrap.ui.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zovial.goscrap.core.di.AppContainer
 import com.zovial.goscrap.core.util.PbHelpers
+import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.UserSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,7 +17,7 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val infoMessage: String? = null,
-    val backendStatus: String = "Checking zovial.in...",
+    val backendStatus: String = "Connecting to local NestJS API...",
 )
 
 class AuthViewModel(private val container: AppContainer) : ViewModel() {
@@ -34,10 +35,12 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.authRepository.checkHealth()
                 .onSuccess { msg ->
-                    _uiState.value = _uiState.value.copy(backendStatus = "Connected: zovial.in ($msg)")
+                    _uiState.value = _uiState.value.copy(backendStatus = "Connected: $msg")
                 }
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(backendStatus = "Offline / unreachable: ${err.message}")
+                    _uiState.value = _uiState.value.copy(
+                        backendStatus = "Backend unreachable (${err.message ?: "check Wi-Fi / server"})",
+                    )
                 }
         }
     }
@@ -48,7 +51,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun login(email: String, password: String, onSuccess: () -> Unit) {
+    fun login(email: String, password: String, onSuccess: (UserRole) -> Unit) {
         if (email.isBlank() || password.isBlank()) {
             _uiState.value = _uiState.value.copy(error = "Enter your email and password.")
             return
@@ -56,9 +59,9 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
             container.authRepository.login(email, password)
-                .onSuccess {
+                .onSuccess { user ->
                     _uiState.value = _uiState.value.copy(isLoading = false)
-                    onSuccess()
+                    onSuccess(UserRole.fromApi(user.role))
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
@@ -73,25 +76,24 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         name: String,
         email: String,
         phone: String,
-        city: String,
         password: String,
         confirmPassword: String,
-        onSuccess: () -> Unit,
+        onSuccess: (UserRole) -> Unit,
     ) {
         when {
             name.isBlank() -> _uiState.value = _uiState.value.copy(error = "Full name is required.")
             email.isBlank() || !email.contains("@") ->
                 _uiState.value = _uiState.value.copy(error = "Enter a valid email address.")
-            password.length < 8 ->
-                _uiState.value = _uiState.value.copy(error = "Password must be at least 8 characters.")
+            password.length < 6 ->
+                _uiState.value = _uiState.value.copy(error = "Password must be at least 6 characters.")
             password != confirmPassword ->
                 _uiState.value = _uiState.value.copy(error = "Passwords do not match.")
             else -> viewModelScope.launch {
                 _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-                container.authRepository.register(name, email, phone, city, password)
-                    .onSuccess {
+                container.authRepository.register(name, email, phone, password)
+                    .onSuccess { user ->
                         _uiState.value = _uiState.value.copy(isLoading = false)
-                        onSuccess()
+                        onSuccess(UserRole.fromApi(user.role))
                     }
                     .onFailure { err ->
                         _uiState.value = _uiState.value.copy(
@@ -100,29 +102,6 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                         )
                     }
             }
-        }
-    }
-
-    fun requestPasswordReset(email: String) {
-        if (email.isBlank() || !email.contains("@")) {
-            _uiState.value = _uiState.value.copy(error = "Enter your account email first.")
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.requestPasswordReset(email)
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        infoMessage = "If an account exists for $email, a reset link was sent.",
-                    )
-                }
-                .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Could not send reset email"),
-                    )
-                }
         }
     }
 

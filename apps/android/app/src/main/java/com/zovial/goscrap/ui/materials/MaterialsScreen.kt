@@ -236,7 +236,7 @@ private fun MaterialCard(
                     onClick = onSchedule,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = GoScrapColors.EcoGreen,
-                        contentColor = GoScrapColors.Carbon,
+                        contentColor = GoScrapColors.PureWhite,
                     ),
                     shape = RoundedCornerShape(10.dp),
                 ) {
