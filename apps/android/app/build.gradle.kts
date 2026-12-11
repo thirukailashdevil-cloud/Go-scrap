@@ -41,8 +41,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            val apiUrl = onlineApiUrl ?: "https://goscrap-api.onrender.com/api/v1/"
-            val socketUrl = onlineSocketUrl ?: "https://goscrap-api.onrender.com"
+            val apiUrl = onlineApiUrl ?: "https://go-scrap.onrender.com/api/v1/"
+            val socketUrl = onlineSocketUrl ?: "https://go-scrap.onrender.com"
             buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
             buildConfigField("String", "SOCKET_URL", "\"$socketUrl\"")
             proguardFiles(
