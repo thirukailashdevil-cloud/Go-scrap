@@ -3,22 +3,14 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as path from 'path';
-import { v4 as uuidv4 } from 'uuid';
 import {
+  prepareStoredObject,
   StorageBucket,
   StorageService,
   StoredFileResult,
 } from './storage.interface';
-
-const ALLOWED_BUCKETS: ReadonlySet<StorageBucket> = new Set([
-  'profiles',
-  'pickup-images',
-  'waste-images',
-  'chat-attachments',
-]);
 
 @Injectable()
 export class R2StorageService implements StorageService {
@@ -53,35 +45,24 @@ export class R2StorageService implements StorageService {
     bucket: StorageBucket,
     file: Express.Multer.File,
   ): Promise<StoredFileResult> {
-    if (!ALLOWED_BUCKETS.has(bucket)) {
-      throw new BadRequestException(`Unsupported storage bucket: ${bucket}`);
-    }
-    if (!file || !file.buffer) {
-      throw new BadRequestException('Uploaded file is empty');
-    }
-
-    const safeExt = path
-      .extname(file.originalname || '')
-      .replace(/[^a-zA-Z0-9.]/g, '')
-      .slice(0, 12);
-    const fileName = `${uuidv4()}${safeExt}`;
-    const storageKey = `${bucket}/${fileName}`;
+    const prepared = prepareStoredObject(bucket, file);
+    const storageKey = prepared.storageKey;
 
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucketName,
         Key: storageKey,
         Body: file.buffer,
-        ContentType: file.mimetype || 'application/octet-stream',
+        ContentType: prepared.mimeType,
       }),
     );
 
     return {
       storageKey,
       url: this.getPublicUrl(storageKey),
-      fileName: file.originalname || fileName,
-      mimeType: file.mimetype || 'application/octet-stream',
-      sizeBytes: file.size ?? file.buffer.length,
+      fileName: prepared.originalName,
+      mimeType: prepared.mimeType,
+      sizeBytes: prepared.sizeBytes,
     };
   }
 

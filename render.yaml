@@ -28,18 +28,12 @@ services:
       - key: JWT_REFRESH_TTL
         value: 30d
       - key: STORAGE_DRIVER
-        value: r2
-      - key: R2_ACCOUNT_ID
+        value: supabase
+      - key: SUPABASE_URL
         sync: false
-      - key: R2_ENDPOINT
+      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: R2_ACCESS_KEY_ID
-        sync: false
-      - key: R2_SECRET_ACCESS_KEY
-        sync: false
-      - key: R2_BUCKET
+      - key: SUPABASE_STORAGE_BUCKET
         value: goscrap-uploads
-      - key: R2_PUBLIC_URL
-        sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false

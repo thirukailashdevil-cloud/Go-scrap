@@ -2,19 +2,12 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as path from 'path';
-import { v4 as uuidv4 } from 'uuid';
 import {
+  prepareStoredObject,
   StorageBucket,
   StorageService,
   StoredFileResult,
 } from './storage.interface';
-
-const ALLOWED_BUCKETS: ReadonlySet<StorageBucket> = new Set([
-  'profiles',
-  'pickup-images',
-  'waste-images',
-  'chat-attachments',
-]);
 
 @Injectable()
 export class LocalStorageService implements StorageService {
@@ -35,19 +28,11 @@ export class LocalStorageService implements StorageService {
     bucket: StorageBucket,
     file: Express.Multer.File,
   ): Promise<StoredFileResult> {
-    if (!ALLOWED_BUCKETS.has(bucket)) {
-      throw new BadRequestException(`Unsupported storage bucket: ${bucket}`);
-    }
-    if (!file || !file.buffer) {
-      throw new BadRequestException('Uploaded file is empty');
-    }
-
+    const prepared = prepareStoredObject(bucket, file);
     const bucketDir = path.join(this.uploadRoot, bucket);
     await fs.mkdir(bucketDir, { recursive: true });
 
-    const safeExt = path.extname(file.originalname || '').replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
-    const fileName = `${uuidv4()}${safeExt}`;
-    const storageKey = `${bucket}/${fileName}`;
+    const storageKey = prepared.storageKey;
     const targetPath = path.resolve(this.uploadRoot, storageKey);
 
     if (!targetPath.startsWith(bucketDir + path.sep)) {
@@ -59,9 +44,9 @@ export class LocalStorageService implements StorageService {
     return {
       storageKey,
       url: this.getPublicUrl(storageKey),
-      fileName: file.originalname || fileName,
-      mimeType: file.mimetype || 'application/octet-stream',
-      sizeBytes: file.size ?? file.buffer.length,
+      fileName: prepared.originalName,
+      mimeType: prepared.mimeType,
+      sizeBytes: prepared.sizeBytes,
     };
   }
 
