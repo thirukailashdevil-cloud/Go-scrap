@@ -1,27 +1,55 @@
 package com.zovial.goscrap.ui.auth
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.zovial.goscrap.BuildConfig
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.ui.components.GoScrapBrandMark
+import kotlinx.coroutines.withTimeoutOrNull
+
+private val EcoDarkGreen = Color(0xFF0F291E)
+private val EcoLeafGreen = Color(0xFF1B8A3D)
+private val EcoSoftTint = Color(0xFFF3FAF4)
+private val EcoFieldBorder = Color(0xFFD8E6DB)
 
 @Composable
 fun LoginScreen(
@@ -30,151 +58,594 @@ fun LoginScreen(
     onVerifyLoginOtp: (String, String) -> Unit,
     onChangeLoginEmail: () -> Unit,
     onLoginWithPassword: (String, String) -> Unit,
+    onSecretAdminTrigger: () -> Unit,
     onRetryHealth: () -> Unit,
     onNavigateRegister: () -> Unit,
     onClearMessages: () -> Unit,
 ) {
-    var useOtpMode by remember { mutableStateOf(true) }
+    val haptic = LocalHapticFeedback.current
+    var useOtpMode by remember { mutableStateOf(false) }
     var email by remember(state.prefillEmail) { mutableStateOf(state.prefillEmail) }
     var otp by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(EcoSoftTint, Color.White, Color.White, Color(0xFFEAF7ED)),
+                ),
+            ),
     ) {
-        GoScrapBrandMark()
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "ACCESS PORTAL",
-            style = MaterialTheme.typography.labelMedium,
-            color = GoScrapColors.EcoGreen,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Sign in to GO SCRAP",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Spacer(Modifier.height(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        EcoBackdropArtwork(modifier = Modifier.fillMaxSize())
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = state.backendStatus,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onRetryHealth) {
-                Text("Ping", color = GoScrapColors.EcoGreen)
-            }
-        }
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            SegmentedButton(
-                selected = useOtpMode,
-                onClick = {
-                    useOtpMode = true
-                    onClearMessages()
-                },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = GoScrapColors.EcoGreenMutedBg,
-                    activeContentColor = GoScrapColors.EcoGreen,
-                ),
-            ) { Text("Email OTP") }
-            SegmentedButton(
-                selected = !useOtpMode,
-                onClick = {
-                    useOtpMode = false
-                    onClearMessages()
-                },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = GoScrapColors.EcoGreenMutedBg,
-                    activeContentColor = GoScrapColors.EcoGreen,
-                ),
-            ) { Text("Password") }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = email,
-            onValueChange = {
-                email = it
-                onClearMessages()
-            },
-            label = { Text("Registered Email address") },
-            leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
-            enabled = !(useOtpMode && state.otpSentForLogin),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        if (useOtpMode) {
-            if (state.otpSentForLogin) {
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = otp,
-                    onValueChange = { input ->
-                        if (input.length <= 6 && input.all { it.isDigit() }) {
-                            otp = input
-                            onClearMessages()
+            // GO SCRAP Brand Header — long-pressing for 5 seconds opens discreet Admin Authentication
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            val releasedEarly = withTimeoutOrNull(5000L) {
+                                waitForUpOrCancellation()
+                            }
+                            if (releasedEarly == null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSecretAdminTrigger()
+                            }
                         }
                     },
-                    label = { Text("6-digit Email OTP") },
-                    leadingIcon = { Icon(Icons.Outlined.Pin, contentDescription = null) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D))),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Recycling,
+                        contentDescription = "GO SCRAP",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                Column {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = EcoDarkGreen, fontWeight = FontWeight.ExtraBold)) {
+                                append("GO ")
+                            }
+                            withStyle(SpanStyle(color = EcoLeafGreen, fontWeight = FontWeight.ExtraBold)) {
+                                append("SCRAP")
+                            }
+                        },
+                        fontSize = 27.sp,
+                        letterSpacing = 0.5.sp,
+                    )
+                    Text(
+                        text = "Reduce  •  Recycle  •  Reimagine",
+                        style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
+                        color = Color(0xFF334155),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(28.dp))
+
+            Text(
+                text = "Welcome Back!",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = EcoDarkGreen,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Sign in to continue to GoScrap",
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color(0xFF475569),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .width(46.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0xFF4ADE80), EcoLeafGreen)),
+                    ),
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = {
+                        useOtpMode = !useOtpMode
+                        onClearMessages()
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Icon(
+                        imageVector = if (useOtpMode) Icons.Outlined.Lock else Icons.Outlined.MarkEmailRead,
+                        contentDescription = null,
+                        tint = EcoLeafGreen,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (useOtpMode) "Use Password instead" else "Sign in with Email OTP",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EcoLeafGreen,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = {
+                    email = it
+                    onClearMessages()
+                },
+                placeholder = { Text("Email address") },
+                leadingIcon = {
+                    Icon(Icons.Outlined.MailOutline, contentDescription = null, tint = Color(0xFF64748B))
+                },
+                enabled = !(useOtpMode && state.otpSentForLogin),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.94f),
+                    focusedBorderColor = EcoLeafGreen,
+                    unfocusedBorderColor = EcoFieldBorder,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (useOtpMode) {
+                if (state.otpSentForLogin) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = otp,
+                        onValueChange = { input ->
+                            if (input.length <= 6 && input.all { it.isDigit() }) {
+                                otp = input
+                                onClearMessages()
+                            }
+                        },
+                        placeholder = { Text("6-digit Email OTP") },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Pin, contentDescription = null, tint = Color(0xFF64748B))
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.94f),
+                            focusedBorderColor = EcoLeafGreen,
+                            unfocusedBorderColor = EcoFieldBorder,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                otp = ""
+                                onChangeLoginEmail()
+                            },
+                        ) {
+                            Text("Change Email", color = Color(0xFF64748B))
+                        }
+                        TextButton(
+                            onClick = { onSendLoginOtp(email) },
+                            enabled = !state.isLoading && state.otpResendSecondsLeft == 0,
+                        ) {
+                            Text(
+                                text = if (state.otpResendSecondsLeft > 0) {
+                                    "Resend in ${state.otpResendSecondsLeft}s"
+                                } else {
+                                    "Resend OTP"
+                                },
+                                color = EcoLeafGreen,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        onClearMessages()
+                    },
+                    placeholder = { Text("Password") },
+                    leadingIcon = {
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = Color(0xFF64748B))
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = "Toggle password",
+                                tint = Color(0xFF64748B),
+                            )
+                        }
+                    },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White.copy(alpha = 0.94f),
+                        focusedBorderColor = EcoLeafGreen,
+                        unfocusedBorderColor = EcoFieldBorder,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(8.dp))
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            if (state.error != null) {
+                AuthBanner(message = state.error, isError = true)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (state.infoMessage != null) {
+                AuthBanner(message = state.infoMessage, isError = false)
+                Spacer(Modifier.height(10.dp))
+            }
+
+            Button(
+                onClick = {
+                    when {
+                        useOtpMode && !state.otpSentForLogin -> onSendLoginOtp(email)
+                        useOtpMode && state.otpSentForLogin -> onVerifyLoginOtp(email, otp)
+                        else -> onLoginWithPassword(email, password)
+                    }
+                },
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EcoLeafGreen,
+                    contentColor = Color.White,
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp),
+            ) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                } else {
+                    val label = when {
+                        useOtpMode && !state.otpSentForLogin -> "SEND LOGIN OTP"
+                        useOtpMode && state.otpSentForLogin -> "VERIFY & SIGN IN"
+                        else -> "SIGN IN"
+                    }
+                    Text(label, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            // Debug-only quick sign-in excludes Admin completely per security policy
+            if (BuildConfig.DEBUG) {
+                Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TextButton(
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = EcoFieldBorder)
+                    Text(
+                        text = "QUICK DEV ROLE SIGN-IN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF64748B),
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = EcoFieldBorder)
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
                         onClick = {
-                            otp = ""
-                            onChangeLoginEmail()
+                            useOtpMode = false
+                            email = "customer@goscrap.in"
+                            password = "GoScrap@2026"
+                            onLoginWithPassword(email, password)
                         },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                        enabled = !state.isLoading,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, EcoFieldBorder),
                     ) {
-                        Text("Change Email", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Outlined.Person, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Customer", color = EcoDarkGreen, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
-                    TextButton(
-                        onClick = { onSendLoginOtp(email) },
-                        enabled = !state.isLoading && state.otpResendSecondsLeft == 0,
+                    OutlinedButton(
+                        onClick = {
+                            useOtpMode = false
+                            email = "agent@goscrap.in"
+                            password = "GoScrap@2026"
+                            onLoginWithPassword(email, password)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp),
+                        enabled = !state.isLoading,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, EcoFieldBorder),
                     ) {
-                        Text(
-                            text = if (state.otpResendSecondsLeft > 0) {
-                                "Resend in ${state.otpResendSecondsLeft}s"
-                            } else {
-                                "Resend OTP"
-                            },
-                            color = GoScrapColors.EcoGreen,
-                        )
+                        Icon(Icons.Outlined.TwoWheeler, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Agent", color = EcoDarkGreen, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }
-        } else {
+
             Spacer(Modifier.height(14.dp))
+            OutlinedButton(
+                onClick = onNavigateRegister,
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White.copy(alpha = 0.92f)),
+                border = BorderStroke(1.dp, EcoFieldBorder),
+            ) {
+                Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = EcoDarkGreen, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Create a new Customer account",
+                    color = EcoDarkGreen,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = state.backendStatus,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF64748B),
+                )
+                TextButton(
+                    onClick = onRetryHealth,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) {
+                    Text("Ping", style = MaterialTheme.typography.labelSmall, color = EcoLeafGreen)
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "Together for a Cleaner Tomorrow",
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = EcoDarkGreen.copy(alpha = 0.78f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = EcoLeafGreen,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.height(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun EcoBackdropArtwork(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        // Top soft green organic wave
+        val topWave = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            lineTo(w, h * 0.14f)
+            cubicTo(w * 0.72f, h * 0.19f, w * 0.32f, h * 0.04f, 0f, h * 0.10f)
+            close()
+        }
+        drawPath(
+            path = topWave,
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0x5522C55E), Color(0x2816A34A)),
+            ),
+        )
+
+        // Subtle eco globe accent on top right
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0x454ADE80), Color(0x1816A34A), Color.Transparent),
+                center = Offset(w * 0.90f, h * 0.14f),
+                radius = w * 0.30f,
+            ),
+            radius = w * 0.25f,
+            center = Offset(w * 0.90f, h * 0.14f),
+        )
+
+        // Faint eco skyline blocks above footer wave
+        val baseLine = h * 0.92f
+        val barHeights = listOf(0.05f, 0.09f, 0.06f, 0.11f, 0.07f, 0.04f)
+        barHeights.forEachIndexed { idx, frac ->
+            val left = w * (0.04f + idx * 0.06f)
+            val bh = h * frac
+            drawRect(
+                color = Color(0x1616A34A),
+                topLeft = Offset(left, baseLine - bh),
+                size = Size(w * 0.045f, bh),
+            )
+        }
+
+        // Bottom layered eco green waves
+        val bottomBack = Path().apply {
+            moveTo(0f, h * 0.91f)
+            cubicTo(w * 0.30f, h * 0.87f, w * 0.68f, h * 0.95f, w, h * 0.89f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(path = bottomBack, color = Color(0x4422C55E))
+
+        val bottomFront = Path().apply {
+            moveTo(0f, h * 0.935f)
+            cubicTo(w * 0.28f, h * 0.97f, w * 0.65f, h * 0.905f, w, h * 0.945f)
+            lineTo(w, h)
+            lineTo(0f, h)
+            close()
+        }
+        drawPath(
+            path = bottomFront,
+            brush = Brush.horizontalGradient(listOf(Color(0xFF166534), EcoLeafGreen)),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AdminAuthScreen(
+    state: AuthUiState,
+    onAdminLogin: (String, String) -> Unit,
+    onBack: () -> Unit,
+    onClearMessages: () -> Unit,
+) {
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                title = { Text("Administrator Access") },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = EcoLeafGreen.copy(alpha = 0.14f),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = EcoLeafGreen,
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        "RESTRICTED PORTAL",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EcoLeafGreen,
+                    )
+                    Text(
+                        "Server-Verified Admin Sign-In",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Text(
+                text = "Enter your registered GoScrap administrator credentials. Customer and Pickup Agent accounts are rejected by the backend.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it; onClearMessages() },
+                label = { Text("Administrator Email") },
+                leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             OutlinedTextField(
                 value = password,
-                onValueChange = {
-                    password = it
-                    onClearMessages()
-                },
+                onValueChange = { password = it; onClearMessages() },
                 label = { Text("Password") },
                 leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                 trailingIcon = {
@@ -188,110 +659,32 @@ fun LoginScreen(
                 singleLine = true,
                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
 
-        Spacer(Modifier.height(16.dp))
-
-        if (state.error != null) {
-            AuthBanner(message = state.error, isError = true)
-            Spacer(Modifier.height(12.dp))
-        }
-        if (state.infoMessage != null) {
-            AuthBanner(message = state.infoMessage, isError = false)
-            Spacer(Modifier.height(12.dp))
-        }
-
-        Button(
-            onClick = {
-                when {
-                    useOtpMode && !state.otpSentForLogin -> onSendLoginOtp(email)
-                    useOtpMode && state.otpSentForLogin -> onVerifyLoginOtp(email, otp)
-                    else -> onLoginWithPassword(email, password)
-                }
-            },
-            enabled = !state.isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = GoScrapColors.EcoGreen,
-                contentColor = GoScrapColors.PureWhite,
-            ),
-        ) {
-            if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.PureWhite)
-            } else {
-                val label = when {
-                    useOtpMode && !state.otpSentForLogin -> "SEND LOGIN OTP"
-                    useOtpMode && state.otpSentForLogin -> "VERIFY & SIGN IN"
-                    else -> "SIGN IN"
-                }
-                Text(label, fontWeight = FontWeight.Bold)
+            if (state.error != null) {
+                AuthBanner(message = state.error, isError = true)
             }
-        }
 
-        if (BuildConfig.DEBUG && !useOtpMode) {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "QUICK DEV ROLE SIGN-IN",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Button(
+                onClick = { onAdminLogin(email, password) },
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EcoDarkGreen,
+                    contentColor = Color.White,
+                ),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        email = "customer@goscrap.in"
-                        password = "GoScrap@2026"
-                        onLoginWithPassword(email, password)
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !state.isLoading,
-                ) {
-                    Text("Customer", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        email = "agent@goscrap.in"
-                        password = "GoScrap@2026"
-                        onLoginWithPassword(email, password)
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !state.isLoading,
-                ) {
-                    Text("Agent", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        email = "admin@goscrap.in"
-                        password = "GoScrap@2026"
-                        onLoginWithPassword(email, password)
-                    },
-                    modifier = Modifier.weight(1f),
-                    enabled = !state.isLoading,
-                ) {
-                    Text("Admin", maxLines = 1)
+                if (state.isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
+                } else {
+                    Text("VERIFY & SIGN IN AS ADMIN", fontWeight = FontWeight.Bold)
                 }
             }
-        }
-
-        Spacer(Modifier.height(18.dp))
-        OutlinedButton(
-            onClick = onNavigateRegister,
-            enabled = !state.isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        ) {
-            Text("Create a new Customer account (OTP)")
         }
     }
 }

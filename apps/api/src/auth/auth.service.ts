@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Inject,
@@ -336,6 +337,38 @@ export class AuthService {
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
       throw new UnauthorizedException('Invalid email or password');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: user.id },
+      data: { isOnline: true, lastSeenAt: new Date() },
+    });
+
+    await this.upsertDeviceIfProvided(updated.id, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName || dto.deviceInfo,
+      fcmToken: dto.fcmToken,
+    });
+
+    return this.issueTokens(updated, dto.deviceInfo, dto.deviceId);
+  }
+
+  async adminLogin(dto: LoginDto) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user || !user.isActive || !user.passwordHash) {
+      throw new UnauthorizedException('Invalid administrator credentials');
+    }
+
+    const valid = await bcrypt.compare(dto.password, user.passwordHash);
+    if (!valid) {
+      throw new UnauthorizedException('Invalid administrator credentials');
+    }
+
+    if (user.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Administrator privileges are required for this portal',
+      );
     }
 
     const updated = await this.prisma.user.update({

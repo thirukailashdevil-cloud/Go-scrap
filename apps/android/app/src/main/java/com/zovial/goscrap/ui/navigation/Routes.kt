@@ -4,6 +4,7 @@ object Routes {
     const val SPLASH = "splash"
     const val ONBOARDING = "onboarding"
     const val LOGIN = "login"
+    const val ADMIN_AUTH = "admin_auth"
     const val REGISTER = "register"
 
     // Customer routes

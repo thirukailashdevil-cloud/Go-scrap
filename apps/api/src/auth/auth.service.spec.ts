@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { OtpPurpose, UserRole } from '@prisma/client';
+import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { EmailService } from './email.service';
 
@@ -227,5 +229,82 @@ describe('AuthService (Email OTP & Session Security)', () => {
         purpose: OtpPurpose.LOGIN,
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('allows only ADMIN accounts via adminLogin and rejects CUSTOMER / PICKUP_AGENT', async () => {
+    const hash = await bcrypt.hash('GoScrap@2026', 4);
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn(),
+        update: jest.fn().mockImplementation(async ({ where }: any) => ({
+          id: where.id,
+          goScrapId: 'GS-100001',
+          email: 'admin@goscrap.in',
+          fullName: 'GoScrap Admin',
+          phone: null,
+          role: UserRole.ADMIN,
+          isEmailVerified: true,
+          showOnlineStatus: true,
+          showLastSeen: true,
+          notificationsEnabled: true,
+          avatarUrl: null,
+          isActive: true,
+          isOnline: true,
+          lastSeenAt: new Date(),
+          createdAt: new Date(),
+        })),
+      },
+      refreshToken: { create: jest.fn().mockResolvedValue({ id: 'rt-1' }) },
+    };
+
+    const service = new AuthService(
+      prisma,
+      makeJwt(),
+      makeConfig(),
+      { sendOtpEmail: jest.fn() } as unknown as EmailService,
+      storage,
+    );
+
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'cust-1',
+      email: 'customer@goscrap.in',
+      passwordHash: hash,
+      role: UserRole.CUSTOMER,
+      isActive: true,
+    });
+    await expect(
+      service.adminLogin({
+        email: 'customer@goscrap.in',
+        password: 'GoScrap@2026',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'agent-1',
+      email: 'agent@goscrap.in',
+      passwordHash: hash,
+      role: UserRole.PICKUP_AGENT,
+      isActive: true,
+    });
+    await expect(
+      service.adminLogin({
+        email: 'agent@goscrap.in',
+        password: 'GoScrap@2026',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'admin-1',
+      email: 'admin@goscrap.in',
+      passwordHash: hash,
+      role: UserRole.ADMIN,
+      isActive: true,
+    });
+    const ok = await service.adminLogin({
+      email: 'admin@goscrap.in',
+      password: 'GoScrap@2026',
+    });
+    expect(ok.user.role).toBe(UserRole.ADMIN);
+    expect(ok.accessToken).toBe('jwt-access-token');
   });
 });

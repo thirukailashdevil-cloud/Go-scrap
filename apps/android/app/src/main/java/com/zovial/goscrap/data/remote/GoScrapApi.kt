@@ -23,6 +23,9 @@ interface GoScrapApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): AuthResponseDto
 
+    @POST("auth/admin/login")
+    suspend fun adminLogin(@Body body: LoginRequestDto): AuthResponseDto
+
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): AuthResponseDto
 

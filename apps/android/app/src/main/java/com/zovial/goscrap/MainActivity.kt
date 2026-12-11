@@ -37,6 +37,7 @@ import com.zovial.goscrap.ui.admin.AdminPickupsScreen
 import com.zovial.goscrap.ui.admin.AdminViewModel
 import com.zovial.goscrap.ui.agent.AgentJobsScreen
 import com.zovial.goscrap.ui.agent.AgentViewModel
+import com.zovial.goscrap.ui.auth.AdminAuthScreen
 import com.zovial.goscrap.ui.auth.AuthViewModel
 import com.zovial.goscrap.ui.auth.LoginScreen
 import com.zovial.goscrap.ui.auth.OnboardingScreen
@@ -273,10 +274,32 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onSecretAdminTrigger = {
+                                    authViewModel.clearMessages()
+                                    navController.navigate(Routes.ADMIN_AUTH)
+                                },
                                 onRetryHealth = { authViewModel.verifyBackend() },
                                 onNavigateRegister = {
                                     authViewModel.clearMessages()
                                     navController.navigate(Routes.REGISTER)
+                                },
+                                onClearMessages = { authViewModel.clearMessages() },
+                            )
+                        }
+
+                        composable(Routes.ADMIN_AUTH) {
+                            AdminAuthScreen(
+                                state = authState,
+                                onAdminLogin = { email, pass ->
+                                    authViewModel.adminLogin(email, pass) { role ->
+                                        navController.navigate(homeForRole(role)) {
+                                            popUpTo(Routes.LOGIN) { inclusive = true }
+                                        }
+                                    }
+                                },
+                                onBack = {
+                                    authViewModel.clearMessages()
+                                    navController.popBackStack()
                                 },
                                 onClearMessages = { authViewModel.clearMessages() },
                             )

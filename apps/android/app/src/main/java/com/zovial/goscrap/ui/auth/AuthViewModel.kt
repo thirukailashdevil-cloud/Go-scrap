@@ -253,6 +253,27 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun adminLogin(email: String, password: String, onSuccess: (UserRole) -> Unit) {
+        if (email.isBlank() || password.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "Enter administrator email and password.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
+            container.authRepository.adminLogin(email, password)
+                .onSuccess { user ->
+                    _uiState.value = _uiState.value.copy(isLoading = false, prefillEmail = "")
+                    onSuccess(UserRole.fromApi(user.role))
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Administrator verification failed"),
+                    )
+                }
+        }
+    }
+
     private fun startCooldown(seconds: Int) {
         cooldownJob?.cancel()
         if (seconds <= 0) {

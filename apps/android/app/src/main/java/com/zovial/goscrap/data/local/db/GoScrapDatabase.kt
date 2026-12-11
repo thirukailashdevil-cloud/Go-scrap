@@ -1,4 +1,4 @@
-﻿package com.zovial.goscrap.data.local.db
+package com.zovial.goscrap.data.local.db
 
 import android.content.Context
 import androidx.room.Database

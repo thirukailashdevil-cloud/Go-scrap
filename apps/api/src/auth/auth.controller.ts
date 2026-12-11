@@ -58,6 +58,11 @@ export class AuthController {
     return this.authService.login(dto);
   }
 
+  @Post('admin/login')
+  adminLogin(@Body() dto: LoginDto) {
+    return this.authService.adminLogin(dto);
+  }
+
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
     return this.authService.refresh(dto);

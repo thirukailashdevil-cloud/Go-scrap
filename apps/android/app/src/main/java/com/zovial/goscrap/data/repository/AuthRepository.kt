@@ -101,6 +101,26 @@ class AuthRepository(
         resp.user
     }
 
+    suspend fun adminLogin(email: String, password: String): Result<UserDto> = runCatching {
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        val fcmToken = fetchFcmTokenOrNull()
+        val resp = api.adminLogin(
+            LoginRequestDto(
+                email = email.trim(),
+                password = password,
+                deviceInfo = deviceName(),
+                deviceId = deviceId,
+                deviceName = deviceName(),
+                fcmToken = fcmToken,
+            ),
+        )
+        if (UserRole.fromApi(resp.user.role) != UserRole.ADMIN) {
+            error("Administrator privileges are required.")
+        }
+        persistAuth(resp)
+        resp.user
+    }
+
     suspend fun register(
         name: String,
         email: String,
