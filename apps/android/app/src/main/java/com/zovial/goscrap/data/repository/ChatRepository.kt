@@ -12,10 +12,13 @@ import com.zovial.goscrap.data.remote.SocketIoChatClient
 import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
 import com.zovial.goscrap.data.remote.dto.CreateConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.CreateDirectConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -32,6 +35,7 @@ class ChatRepository(
     private val socketClient: SocketIoChatClient,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val typingTimeoutJobs = mutableMapOf<String, Job>()
 
     val isSocketConnected: StateFlow<Boolean> = socketClient.isConnected
 
@@ -39,12 +43,60 @@ class ChatRepository(
         scope.launch {
             socketClient.incomingMessages.collect { msg ->
                 upsertMessageFromServer(msg)
+                val myId = sessionStore.current().userId
+                if (msg.senderId != myId && myId.isNotBlank()) {
+                    socketClient.markDelivered(msg.conversationId)
+                }
                 refreshConversations()
             }
         }
         scope.launch {
-            socketClient.readEvents.collect {
+            socketClient.conversationUpdates.collect { conv ->
+                val myId = sessionStore.current().userId
+                if (myId.isNotBlank()) {
+                    db.conversationDao().upsert(conv.toEntity(myId))
+                    socketClient.joinConversation(conv.id)
+                }
+            }
+        }
+        scope.launch {
+            socketClient.deliveredEvents.collect { evt ->
+                val myId = sessionStore.current().userId
+                if (myId.isNotBlank() && evt.userId != myId) {
+                    db.messageDao().markSentAsDelivered(evt.conversationId, myId)
+                }
+            }
+        }
+        scope.launch {
+            socketClient.readEvents.collect { evt ->
+                val myId = sessionStore.current().userId
+                if (myId.isNotBlank() && evt.userId != myId) {
+                    db.messageDao().markSentAsRead(evt.conversationId, myId)
+                }
                 refreshConversations()
+            }
+        }
+        scope.launch {
+            socketClient.typingEvents.collect { evt ->
+                val myId = sessionStore.current().userId
+                if (evt.userId == myId) return@collect
+                db.conversationDao().updateTyping(evt.conversationId, evt.isTyping)
+                typingTimeoutJobs[evt.conversationId]?.cancel()
+                if (evt.isTyping) {
+                    typingTimeoutJobs[evt.conversationId] = scope.launch {
+                        delay(4500)
+                        db.conversationDao().updateTyping(evt.conversationId, false)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            socketClient.presenceEvents.collect { evt ->
+                db.conversationDao().updatePeerPresence(
+                    peerId = evt.userId,
+                    isOnline = evt.isOnline,
+                    lastSeen = evt.lastSeenAt,
+                )
             }
         }
     }
@@ -66,7 +118,13 @@ class ChatRepository(
     }
 
     fun stopRealtime() {
+        typingTimeoutJobs.values.forEach { it.cancel() }
+        typingTimeoutJobs.clear()
         socketClient.disconnect()
+    }
+
+    fun sendTyping(conversationId: String, isTyping: Boolean) {
+        socketClient.emitTyping(conversationId, isTyping)
     }
 
     suspend fun refreshConversations(): Result<List<ChatConversationDto>> = runCatching {
@@ -75,6 +133,33 @@ class ChatRepository(
         val entities = list.map { conv -> conv.toEntity(myId) }
         db.conversationDao().upsertAll(entities)
         list
+    }
+
+    suspend fun refreshConversation(conversationId: String): Result<ChatConversationDto> = runCatching {
+        val myId = sessionStore.current().userId
+        val conv = api.getConversation(conversationId)
+        db.conversationDao().upsert(conv.toEntity(myId))
+        conv
+    }
+
+    suspend fun openDirectConversationByGoScrapId(goScrapId: String): Result<String> = runCatching {
+        val conv = api.createOrGetDirectConversation(
+            CreateDirectConversationRequestDto(goScrapId = goScrapId.trim()),
+        )
+        val myId = sessionStore.current().userId
+        db.conversationDao().upsert(conv.toEntity(myId))
+        socketClient.joinConversation(conv.id)
+        conv.id
+    }
+
+    suspend fun openDirectConversationByUserId(userId: String): Result<String> = runCatching {
+        val conv = api.createOrGetDirectConversation(
+            CreateDirectConversationRequestDto(recipientUserId = userId),
+        )
+        val myId = sessionStore.current().userId
+        db.conversationDao().upsert(conv.toEntity(myId))
+        socketClient.joinConversation(conv.id)
+        conv.id
     }
 
     suspend fun openSupportOrPickupConversation(
@@ -94,21 +179,35 @@ class ChatRepository(
         conv.id
     }
 
-    suspend fun loadMessages(conversationId: String): Result<Unit> = runCatching {
+    suspend fun loadMessages(conversationId: String): Result<Boolean> = runCatching {
         socketClient.joinConversation(conversationId)
-        val messages = api.listMessages(conversationId, limit = 100)
+        runCatching { refreshConversation(conversationId) }
+        val pageSize = 40
+        val messages = api.listMessages(conversationId, limit = pageSize)
         val entities = messages.map { it.toEntity() }
         db.messageDao().upsertAll(entities)
         runCatching {
             api.markConversationRead(conversationId)
             socketClient.markRead(conversationId)
         }
+        messages.size >= pageSize
+    }
+
+    suspend fun loadOlderMessages(conversationId: String): Result<Boolean> = runCatching {
+        val oldestIso = db.messageDao().getOldestServerCreatedIso(conversationId) ?: return@runCatching false
+        val pageSize = 40
+        val older = api.listMessages(conversationId, limit = pageSize, before = oldestIso)
+        if (older.isNotEmpty()) {
+            db.messageDao().upsertAll(older.map { it.toEntity() })
+        }
+        older.size >= pageSize
     }
 
     suspend fun sendMessage(
         conversationId: String,
         body: String,
         attachmentUri: Uri? = null,
+        replyTo: MessageEntity? = null,
     ): Result<Unit> = runCatching {
         val myId = sessionStore.current().userId
         val clientMsgId = UUID.randomUUID().toString()
@@ -121,13 +220,14 @@ class ChatRepository(
             body = body.ifBlank { if (attachmentUri != null) "[Attachment]" else "" },
             attachmentUrl = "",
             localAttachmentUri = attachmentUri?.toString(),
-            replyToServerId = null,
-            replyPreview = null,
+            replyToServerId = replyTo?.serverId,
+            replyPreview = replyTo?.body?.take(80),
             status = "SENDING",
             createdIso = nowIso,
             createdMillis = System.currentTimeMillis(),
         )
         db.messageDao().upsert(pending)
+        socketClient.emitTyping(conversationId, false)
 
         val sent = runCatching {
             if (attachmentUri != null) {
@@ -138,11 +238,16 @@ class ChatRepository(
                     body = pending.body.toRequestBody("text/plain".toMediaType()),
                     clientMsgId = clientMsgId.toRequestBody("text/plain".toMediaType()),
                     file = part,
+                    replyToId = pending.replyToServerId?.toRequestBody("text/plain".toMediaType()),
                 )
             } else {
                 api.sendTextMessage(
                     conversationId = conversationId,
-                    body = SendMessageRequestDto(body = pending.body, clientMsgId = clientMsgId),
+                    body = SendMessageRequestDto(
+                        body = pending.body,
+                        clientMsgId = clientMsgId,
+                        replyToId = pending.replyToServerId,
+                    ),
                 )
             }
         }
@@ -158,7 +263,35 @@ class ChatRepository(
 
     suspend fun retryMessage(message: MessageEntity) {
         val uri = message.localAttachmentUri?.let { Uri.parse(it) }
-        sendMessage(message.conversationId, message.body, uri)
+        db.messageDao().updateStatus(message.clientMsgId, "SENDING")
+        val sent = runCatching {
+            if (uri != null) {
+                val part = PbHelpers.uriToMultipart(context, uri, "file", "chat_attachment.jpg")
+                    ?: error("Failed to read attachment")
+                api.sendAttachmentMessage(
+                    conversationId = message.conversationId,
+                    body = message.body.toRequestBody("text/plain".toMediaType()),
+                    clientMsgId = message.clientMsgId.toRequestBody("text/plain".toMediaType()),
+                    file = part,
+                    replyToId = message.replyToServerId?.toRequestBody("text/plain".toMediaType()),
+                )
+            } else {
+                api.sendTextMessage(
+                    conversationId = message.conversationId,
+                    body = SendMessageRequestDto(
+                        body = message.body,
+                        clientMsgId = message.clientMsgId,
+                        replyToId = message.replyToServerId,
+                    ),
+                )
+            }
+        }
+        sent.onSuccess { serverMsg ->
+            upsertMessageFromServer(serverMsg)
+            refreshConversations()
+        }.onFailure {
+            db.messageDao().updateStatus(message.clientMsgId, "FAILED")
+        }
     }
 
     suspend fun markConversationRead(conversationId: String) {
@@ -169,16 +302,14 @@ class ChatRepository(
         }
     }
 
+    suspend fun setConversationBlocked(conversationId: String, blocked: Boolean) {
+        db.conversationDao().updateBlocked(conversationId, blocked)
+    }
+
     suspend fun syncPendingMessages() {
         val unsent = db.messageDao().getUnsentMessages()
         for (msg in unsent) {
-            runCatching {
-                val sent = api.sendTextMessage(
-                    conversationId = msg.conversationId,
-                    body = SendMessageRequestDto(body = msg.body, clientMsgId = msg.clientMsgId),
-                )
-                upsertMessageFromServer(sent)
-            }
+            retryMessage(msg)
         }
     }
 
@@ -189,28 +320,38 @@ class ChatRepository(
     private fun ChatConversationDto.toEntity(myId: String): ConversationEntity {
         val peer = participants.firstOrNull { it.userId != myId }?.user
         val displayName = when {
+            type == "DIRECT" && peer != null -> peer.fullName
             !title.isNullOrBlank() && peer != null -> "$title · ${peer.fullName}"
             peer != null -> peer.fullName
             else -> title ?: "GoScrap Support"
         }
         return ConversationEntity(
             id = id,
+            type = type,
             peerId = peer?.id.orEmpty(),
+            peerGoScrapId = peer?.goScrapId.orEmpty(),
             peerName = displayName,
             peerAvatarUrl = peer?.avatarUrl.orEmpty(),
             peerOnline = peer?.isOnline ?: false,
             peerLastSeen = peer?.lastSeenAt.orEmpty(),
-            lastMessage = lastMessage?.body ?: "Tap to start chatting",
+            lastMessage = lastMessage?.let {
+                if (it.messageType == "IMAGE") "Photo" else it.body
+            } ?: "Tap to start chatting",
             lastMessageAt = lastMessageAt ?: lastMessage?.createdAt.orEmpty(),
             unreadCount = unreadCount,
             isPeerTyping = false,
             isParticipantA = true,
-            isBlocked = false,
+            isBlocked = isBlocked,
         )
     }
 
     private fun ChatMessageDto.toEntity(): MessageEntity {
         val key = clientMsgId ?: id
+        val computedStatus = when {
+            reads.size > 1 -> "READ"
+            !deliveredAt.isNullOrBlank() -> "DELIVERED"
+            else -> "SENT"
+        }
         return MessageEntity(
             clientMsgId = key,
             serverId = id,
@@ -219,9 +360,12 @@ class ChatRepository(
             body = body,
             attachmentUrl = attachments.firstOrNull()?.url.orEmpty(),
             localAttachmentUri = null,
-            replyToServerId = null,
-            replyPreview = null,
-            status = if (reads.size > 1) "READ" else "SENT",
+            replyToServerId = replyTo?.id ?: replyToId,
+            replyPreview = replyTo?.let { r ->
+                val who = r.sender?.fullName?.takeIf { it.isNotBlank() }?.plus(": ") ?: ""
+                "$who${r.body}".take(80)
+            },
+            status = computedStatus,
             createdIso = createdAt,
             createdMillis = PbHelpers.parseTimestampMillis(createdAt),
         )

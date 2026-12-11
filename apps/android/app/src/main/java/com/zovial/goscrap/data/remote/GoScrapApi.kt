@@ -11,6 +11,12 @@ interface GoScrapApi {
     suspend fun health(): HealthResponseDto
 
     // --- Auth & Profile ---
+    @POST("auth/send-otp")
+    suspend fun sendOtp(@Body body: SendOtpRequestDto): SendOtpResponseDto
+
+    @POST("auth/verify-otp")
+    suspend fun verifyOtp(@Body body: VerifyOtpRequestDto): AuthResponseDto
+
     @POST("auth/register")
     suspend fun register(@Body body: RegisterRequestDto): AuthResponseDto
 
@@ -22,6 +28,9 @@ interface GoScrapApi {
 
     @POST("auth/logout")
     suspend fun logout(@Body body: LogoutRequestDto): OkResponseDto
+
+    @POST("auth/logout-all")
+    suspend fun logoutAll(): OkResponseDto
 
     @GET("auth/me")
     suspend fun me(): UserDto
@@ -35,6 +44,31 @@ interface GoScrapApi {
 
     @PATCH("auth/me/fcm-token")
     suspend fun updateFcmToken(@Body body: UpdateFcmTokenRequestDto): OkResponseDto
+
+    // --- Users, Discovery, Blocking & Reporting ---
+    @GET("users/me")
+    suspend fun usersMe(): UserDto
+
+    @PATCH("users/me")
+    suspend fun updateUserSettings(@Body body: UpdateProfileRequestDto): UserDto
+
+    @GET("users/search")
+    suspend fun searchCustomerByGoScrapId(@Query("goScrapId") goScrapId: String): PublicCustomerProfileDto
+
+    @GET("users/{id}/public-profile")
+    suspend fun getPublicProfile(@Path("id") id: String): PublicCustomerProfileDto
+
+    @GET("users/blocked")
+    suspend fun listBlockedUsers(): List<BlockedUserEntryDto>
+
+    @POST("users/{id}/block")
+    suspend fun blockUser(@Path("id") id: String): OkResponseDto
+
+    @DELETE("users/{id}/block")
+    suspend fun unblockUser(@Path("id") id: String): OkResponseDto
+
+    @POST("users/{id}/report")
+    suspend fun reportUser(@Path("id") id: String, @Body body: ReportUserRequestDto): OkResponseDto
 
     // --- Addresses ---
     @GET("addresses")
@@ -131,10 +165,17 @@ interface GoScrapApi {
     @POST("chat/conversations")
     suspend fun createOrGetConversation(@Body body: CreateConversationRequestDto): ChatConversationDto
 
+    @POST("chat/conversations/direct")
+    suspend fun createOrGetDirectConversation(@Body body: CreateDirectConversationRequestDto): ChatConversationDto
+
+    @GET("chat/conversations/{id}")
+    suspend fun getConversation(@Path("id") conversationId: String): ChatConversationDto
+
     @GET("chat/conversations/{id}/messages")
     suspend fun listMessages(
         @Path("id") conversationId: String,
         @Query("limit") limit: Int = 50,
+        @Query("before") before: String? = null,
     ): List<ChatMessageDto>
 
     @POST("chat/conversations/{id}/messages")
@@ -150,10 +191,20 @@ interface GoScrapApi {
         @Part("body") body: RequestBody,
         @Part("clientMsgId") clientMsgId: RequestBody,
         @Part file: MultipartBody.Part,
+        @Part("replyToId") replyToId: RequestBody? = null,
     ): ChatMessageDto
+
+    @POST("chat/conversations/{id}/delivered")
+    suspend fun markConversationDelivered(@Path("id") conversationId: String): OkResponseDto
 
     @POST("chat/conversations/{id}/read")
     suspend fun markConversationRead(@Path("id") conversationId: String): OkResponseDto
+
+    @POST("chat/device-tokens")
+    suspend fun registerDeviceToken(@Body body: RegisterDeviceTokenRequestDto): OkResponseDto
+
+    @DELETE("chat/device-tokens/current")
+    suspend fun unregisterCurrentDeviceToken(@Query("deviceId") deviceId: String): OkResponseDto
 
     // --- Notifications ---
     @GET("notifications")

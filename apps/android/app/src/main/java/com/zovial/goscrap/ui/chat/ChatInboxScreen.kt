@@ -33,32 +33,19 @@ fun ChatInboxScreen(
     uiState: ChatUiState,
     isSseConnected: Boolean,
     onRefresh: () -> Unit,
-    onSearchMembers: (String) -> Unit,
+    onOpenNewChat: () -> Unit,
     onOpenConversation: (String) -> Unit,
-    onStartChatWithUser: (String) -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var showMemberDirectory by remember { mutableStateOf(false) }
 
     val filteredConversations = remember(conversations, searchQuery) {
         val q = searchQuery.trim().lowercase()
         if (q.isBlank()) conversations
         else conversations.filter {
-            it.peerName.lowercase().contains(q) || it.lastMessage.lowercase().contains(q)
+            it.peerName.lowercase().contains(q) ||
+                it.peerGoScrapId.lowercase().contains(q) ||
+                it.lastMessage.lowercase().contains(q)
         }
-    }
-
-    if (showMemberDirectory) {
-        ModalBottomSheetCompat(
-            members = uiState.searchResults,
-            isSearching = uiState.isSearchingUsers,
-            onSearch = onSearchMembers,
-            onSelectMember = { user ->
-                showMemberDirectory = false
-                onStartChatWithUser(user.id)
-            },
-            onDismiss = { showMemberDirectory = false },
-        )
     }
 
     Column(
@@ -82,12 +69,7 @@ fun ChatInboxScreen(
                     label = if (isSseConnected) "SOCKET.IO" else "CONNECTING",
                     color = if (isSseConnected) GoScrapColors.EcoGreen else GoScrapColors.WarningAmber,
                 )
-                IconButton(
-                    onClick = {
-                        showMemberDirectory = true
-                        onSearchMembers("")
-                    },
-                ) {
+                IconButton(onClick = onOpenNewChat) {
                     Icon(Icons.Outlined.AddComment, contentDescription = "New Chat", tint = GoScrapColors.EcoGreen)
                 }
             }
@@ -138,11 +120,8 @@ fun ChatInboxScreen(
                         } else {
                             "No conversations matched \"$searchQuery\"."
                         },
-                        actionLabel = "Start New Chat",
-                        onAction = {
-                            showMemberDirectory = true
-                            onSearchMembers("")
-                        },
+                        actionLabel = "Find Customer / New Chat",
+                        onAction = onOpenNewChat,
                     )
                 }
             } else {
@@ -205,14 +184,27 @@ private fun ConversationRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = conversation.peerName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (conversation.unreadCount > 0) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
                         modifier = Modifier.weight(1f),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = conversation.peerName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (conversation.unreadCount > 0) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (conversation.type == "DIRECT" && conversation.peerGoScrapId.isNotBlank()) {
+                            Text(
+                                text = conversation.peerGoScrapId,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = GoScrapColors.EcoGreen,
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = PbHelpers.formatShortTime(conversation.lastMessageAt),

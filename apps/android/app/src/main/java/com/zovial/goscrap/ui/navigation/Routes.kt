@@ -21,6 +21,7 @@ object Routes {
 
     // Shared routes
     const val CHAT = "chat"
+    const val NEW_CHAT = "new_chat"
     const val PROFILE = "profile"
     const val NOTIFICATIONS = "notifications"
     const val SETTINGS = "settings"

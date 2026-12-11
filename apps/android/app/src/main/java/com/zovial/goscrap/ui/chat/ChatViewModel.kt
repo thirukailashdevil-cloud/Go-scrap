@@ -8,6 +8,7 @@ import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.db.CachedUserEntity
 import com.zovial.goscrap.data.local.db.ConversationEntity
 import com.zovial.goscrap.data.local.db.MessageEntity
+import com.zovial.goscrap.data.remote.dto.PublicCustomerProfileDto
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -17,7 +18,11 @@ data class ChatUiState(
     val hasMorePages: Boolean = false,
     val currentPage: Int = 1,
     val searchResults: List<CachedUserEntity> = emptyList(),
+    val discoveredCustomer: PublicCustomerProfileDto? = null,
+    val hasSearchedCustomer: Boolean = false,
     val isSearchingUsers: Boolean = false,
+    val searchError: String? = null,
+    val inspectedProfile: PublicCustomerProfileDto? = null,
     val error: String? = null,
     val infoMessage: String? = null,
 )
@@ -33,6 +38,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    private var lastTypingSentAt = 0L
 
     fun startRealtime() {
         container.chatRepository.startRealtime()
@@ -59,39 +66,89 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun searchMembers(query: String) {
-        // Support & pickup chats are provisioned cleanly via NestJS without exposing user directory to customers.
+    fun searchCustomerByGoScrapId(rawQuery: String) {
+        val cleaned = rawQuery.trim().uppercase().replace(" ", "")
+        if (!Regex("^GS-\\d{6,}$").matches(cleaned)) {
+            _uiState.value = _uiState.value.copy(
+                isSearchingUsers = false,
+                hasSearchedCustomer = false,
+                discoveredCustomer = null,
+                searchError = "Invalid GoScrap ID format. Example: GS-100001",
+            )
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isSearchingUsers = true,
+                hasSearchedCustomer = false,
+                discoveredCustomer = null,
+                searchError = null,
+            )
+            container.authRepository.searchCustomerByGoScrapId(cleaned)
+                .onSuccess { customer ->
+                    _uiState.value = _uiState.value.copy(
+                        isSearchingUsers = false,
+                        hasSearchedCustomer = true,
+                        discoveredCustomer = customer,
+                        searchError = null,
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isSearchingUsers = false,
+                        hasSearchedCustomer = true,
+                        discoveredCustomer = null,
+                        searchError = PbHelpers.parseErrorMessage(err, "Customer not found"),
+                    )
+                }
+        }
+    }
+
+    fun clearDiscoverySearch() {
         _uiState.value = _uiState.value.copy(
+            discoveredCustomer = null,
+            hasSearchedCustomer = false,
             isSearchingUsers = false,
-            searchResults = listOf(
-                CachedUserEntity(
-                    id = "support",
-                    name = "GoScrap Support Desk",
-                    avatarUrl = "",
-                    city = "Chennai",
-                    isOnline = true,
-                    lastSeen = "",
-                    updatedAt = System.currentTimeMillis(),
-                ),
-            ),
+            searchError = null,
         )
     }
 
-    fun openConversationWithUser(peerId: String, onReady: (String) -> Unit) {
+    fun startDirectChatWithGoScrapId(goScrapId: String, onReady: (String) -> Unit) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            val targetPeer = if (peerId == "support") null else peerId
-            container.chatRepository.openSupportOrPickupConversation(recipientUserId = targetPeer)
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, searchError = null)
+            container.chatRepository.openDirectConversationByGoScrapId(goScrapId)
                 .onSuccess { convId ->
                     _uiState.value = _uiState.value.copy(isLoading = false)
                     onReady(convId)
                 }
                 .onFailure { err ->
+                    val msg = PbHelpers.parseErrorMessage(err, "Could not start direct chat")
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Could not start conversation"),
+                        error = msg,
+                        searchError = msg,
                     )
                 }
+        }
+    }
+
+    fun openConversationWithUser(peerId: String, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            val result = if (peerId == "support") {
+                container.chatRepository.openSupportOrPickupConversation(recipientUserId = null)
+            } else {
+                container.chatRepository.openDirectConversationByUserId(peerId)
+            }
+            result.onSuccess { convId ->
+                _uiState.value = _uiState.value.copy(isLoading = false)
+                onReady(convId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    error = PbHelpers.parseErrorMessage(err, "Could not start conversation"),
+                )
+            }
         }
     }
 
@@ -112,6 +169,25 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun loadPublicProfile(userId: String) {
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            container.authRepository.getPublicProfile(userId)
+                .onSuccess { profile ->
+                    _uiState.value = _uiState.value.copy(inspectedProfile = profile)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not load public profile"),
+                    )
+                }
+        }
+    }
+
+    fun dismissInspectedProfile() {
+        _uiState.value = _uiState.value.copy(inspectedProfile = null)
+    }
+
     fun observeConversation(conversationId: String): Flow<ConversationEntity?> =
         container.chatRepository.observeConversation(conversationId)
 
@@ -122,8 +198,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             container.chatRepository.loadMessages(conversation.id)
-                .onSuccess {
-                    _uiState.value = _uiState.value.copy(isLoading = false)
+                .onSuccess { hasMore ->
+                    _uiState.value = _uiState.value.copy(isLoading = false, hasMorePages = hasMore)
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
@@ -135,7 +211,24 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun loadMoreMessages(conversationId: String) {
-        // Initial load fetches latest 100 messages from PostgreSQL.
+        if (_uiState.value.isLoadingMore) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingMore = true)
+            container.chatRepository.loadOlderMessages(conversationId)
+                .onSuccess { hasMore ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingMore = false,
+                        hasMorePages = hasMore,
+                        currentPage = _uiState.value.currentPage + 1,
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingMore = false,
+                        error = PbHelpers.parseErrorMessage(err, "Could not load older messages"),
+                    )
+                }
+        }
     }
 
     fun markIncomingMessageRead(message: MessageEntity, myUserId: String) {
@@ -147,7 +240,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun onTyping(conversation: ConversationEntity) {
-        // Socket.IO typing indicator hook
+        val now = System.currentTimeMillis()
+        if (now - lastTypingSentAt > 1500) {
+            lastTypingSentAt = now
+            container.chatRepository.sendTyping(conversation.id, true)
+        }
     }
 
     fun sendMessage(
@@ -161,6 +258,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 conversationId = conversationId,
                 body = body,
                 attachmentUri = attachmentUri,
+                replyTo = replyTo,
             ).onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     error = PbHelpers.parseErrorMessage(err, "Message delivery failed"),
@@ -177,17 +275,50 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun toggleBlock(peerId: String) {
-        _uiState.value = _uiState.value.copy(infoMessage = "Use support tickets to escalate participant issues.")
+    fun toggleBlock(peerId: String, conversationId: String = "", currentlyBlocked: Boolean = false) {
+        if (peerId.isBlank()) return
+        viewModelScope.launch {
+            val res = if (currentlyBlocked) {
+                container.authRepository.unblockUser(peerId)
+            } else {
+                container.authRepository.blockUser(peerId)
+            }
+            res.onSuccess {
+                val nextBlocked = !currentlyBlocked
+                if (conversationId.isNotBlank()) {
+                    container.chatRepository.setConversationBlocked(conversationId, nextBlocked)
+                }
+                _uiState.value.discoveredCustomer?.takeIf { it.id == peerId }?.let { prev ->
+                    _uiState.value = _uiState.value.copy(
+                        discoveredCustomer = prev.copy(isBlocked = nextBlocked),
+                    )
+                }
+                _uiState.value.inspectedProfile?.takeIf { it.id == peerId }?.let { prev ->
+                    _uiState.value = _uiState.value.copy(
+                        inspectedProfile = prev.copy(isBlocked = nextBlocked),
+                    )
+                }
+                _uiState.value = _uiState.value.copy(
+                    infoMessage = if (nextBlocked) "Customer blocked." else "Customer unblocked.",
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    error = PbHelpers.parseErrorMessage(err, "Could not update block status"),
+                )
+            }
+        }
     }
 
     fun reportUser(peerId: String, conversationId: String, reason: String, details: String) {
+        if (peerId.isBlank()) return
         viewModelScope.launch {
-            container.pickupRepository.createComplaint(
-                subject = "Chat report: $reason",
-                description = "Conversation $conversationId ($peerId): $details",
+            container.authRepository.reportUser(
+                userId = peerId,
+                reason = reason,
+                details = details,
+                conversationId = conversationId.takeIf { it.isNotBlank() },
             ).onSuccess {
-                _uiState.value = _uiState.value.copy(infoMessage = "Report submitted to GoScrap Admin.")
+                _uiState.value = _uiState.value.copy(infoMessage = "Report submitted securely.")
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     error = PbHelpers.parseErrorMessage(err, "Could not submit report"),

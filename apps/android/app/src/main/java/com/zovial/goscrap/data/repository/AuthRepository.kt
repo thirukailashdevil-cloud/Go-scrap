@@ -2,7 +2,9 @@ package com.zovial.goscrap.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.core.app.NotificationManagerCompat
+import com.google.firebase.messaging.FirebaseMessaging
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.SessionStore
 import com.zovial.goscrap.data.local.UserRole
@@ -11,6 +13,7 @@ import com.zovial.goscrap.data.local.db.GoScrapDatabase
 import com.zovial.goscrap.data.remote.GoScrapApi
 import com.zovial.goscrap.data.remote.dto.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.tasks.await
 
 class AuthRepository(
     private val context: Context,
@@ -20,13 +23,80 @@ class AuthRepository(
 ) {
     val sessionFlow: Flow<UserSession> = sessionStore.sessionFlow
 
+    private fun deviceName(): String =
+        listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { "Android Device" }
+
+    private suspend fun fetchFcmTokenOrNull(): String? = runCatching {
+        FirebaseMessaging.getInstance().token.await()
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
     suspend fun checkHealth(): Result<String> = runCatching {
         val res = api.health()
         "${res.service} (${res.status})"
     }
 
+    suspend fun sendOtp(
+        email: String,
+        purpose: String,
+        fullName: String? = null,
+        phone: String? = null,
+        password: String? = null,
+    ): Result<SendOtpResponseDto> = runCatching {
+        api.sendOtp(
+            SendOtpRequestDto(
+                email = email.trim(),
+                purpose = purpose,
+                fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
+                phone = phone?.trim()?.takeIf { it.isNotBlank() },
+                password = password?.takeIf { it.isNotBlank() },
+            ),
+        )
+    }
+
+    suspend fun verifyOtp(
+        email: String,
+        otp: String,
+        purpose: String,
+        fullName: String? = null,
+        phone: String? = null,
+        password: String? = null,
+    ): Result<UserDto> = runCatching {
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        val fcmToken = fetchFcmTokenOrNull()
+        val resp = api.verifyOtp(
+            VerifyOtpRequestDto(
+                email = email.trim(),
+                otp = otp.trim(),
+                purpose = purpose,
+                fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
+                phone = phone?.trim()?.takeIf { it.isNotBlank() },
+                password = password?.takeIf { it.isNotBlank() },
+                deviceId = deviceId,
+                deviceName = deviceName(),
+                fcmToken = fcmToken,
+                deviceInfo = deviceName(),
+            ),
+        )
+        persistAuth(resp)
+        resp.user
+    }
+
     suspend fun login(email: String, password: String): Result<UserDto> = runCatching {
-        val resp = api.login(LoginRequestDto(email = email.trim(), password = password))
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        val fcmToken = fetchFcmTokenOrNull()
+        val resp = api.login(
+            LoginRequestDto(
+                email = email.trim(),
+                password = password,
+                deviceInfo = deviceName(),
+                deviceId = deviceId,
+                deviceName = deviceName(),
+                fcmToken = fcmToken,
+            ),
+        )
         persistAuth(resp)
         resp.user
     }
@@ -37,12 +107,18 @@ class AuthRepository(
         phone: String,
         password: String,
     ): Result<UserDto> = runCatching {
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        val fcmToken = fetchFcmTokenOrNull()
         val resp = api.register(
             RegisterRequestDto(
                 email = email.trim(),
                 password = password,
                 fullName = name.trim(),
                 phone = phone.trim().ifBlank { null },
+                deviceInfo = deviceName(),
+                deviceId = deviceId,
+                deviceName = deviceName(),
+                fcmToken = fcmToken,
             ),
         )
         persistAuth(resp)
@@ -50,17 +126,21 @@ class AuthRepository(
     }
 
     suspend fun fetchProfile(): Result<UserDto> = runCatching {
-        val user = api.me()
+        val user = api.usersMe()
         sessionStore.updateProfile(
             name = user.fullName,
             avatar = user.avatarUrl.orEmpty(),
             phone = user.phone.orEmpty(),
+            goScrapId = user.goScrapId,
+            showOnlineStatus = user.showOnlineStatus,
+            showLastSeen = user.showLastSeen,
+            notificationsEnabled = user.notificationsEnabled,
         )
         user
     }
 
     suspend fun updateProfile(name: String, phone: String): Result<UserDto> = runCatching {
-        val user = api.updateProfile(
+        val user = api.updateUserSettings(
             UpdateProfileRequestDto(
                 fullName = name.trim(),
                 phone = phone.trim().ifBlank { null },
@@ -70,6 +150,31 @@ class AuthRepository(
             name = user.fullName,
             avatar = user.avatarUrl.orEmpty(),
             phone = user.phone.orEmpty(),
+            goScrapId = user.goScrapId,
+        )
+        user
+    }
+
+    suspend fun updatePrivacyAndNotifications(
+        showOnlineStatus: Boolean? = null,
+        showLastSeen: Boolean? = null,
+        notificationsEnabled: Boolean? = null,
+    ): Result<UserDto> = runCatching {
+        val user = api.updateUserSettings(
+            UpdateProfileRequestDto(
+                showOnlineStatus = showOnlineStatus,
+                showLastSeen = showLastSeen,
+                notificationsEnabled = notificationsEnabled,
+            ),
+        )
+        sessionStore.updateProfile(
+            name = user.fullName,
+            avatar = user.avatarUrl.orEmpty(),
+            phone = user.phone.orEmpty(),
+            goScrapId = user.goScrapId,
+            showOnlineStatus = user.showOnlineStatus,
+            showLastSeen = user.showLastSeen,
+            notificationsEnabled = user.notificationsEnabled,
         )
         user
     }
@@ -82,6 +187,7 @@ class AuthRepository(
             name = user.fullName,
             avatar = user.avatarUrl.orEmpty(),
             phone = user.phone.orEmpty(),
+            goScrapId = user.goScrapId,
         )
         user
     }
@@ -90,7 +196,59 @@ class AuthRepository(
         if (token.isBlank()) return
         val session = sessionStore.current()
         if (!session.isLoggedIn) return
-        runCatching { api.updateFcmToken(UpdateFcmTokenRequestDto(token)) }
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        runCatching {
+            api.registerDeviceToken(
+                RegisterDeviceTokenRequestDto(
+                    fcmToken = token,
+                    deviceId = deviceId,
+                    deviceName = deviceName(),
+                ),
+            )
+        }.onFailure {
+            runCatching {
+                api.updateFcmToken(
+                    UpdateFcmTokenRequestDto(
+                        fcmToken = token,
+                        deviceId = deviceId,
+                        deviceName = deviceName(),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun searchCustomerByGoScrapId(goScrapId: String): Result<PublicCustomerProfileDto> =
+        runCatching { api.searchCustomerByGoScrapId(goScrapId.trim()) }
+
+    suspend fun getPublicProfile(userId: String): Result<PublicCustomerProfileDto> =
+        runCatching { api.getPublicProfile(userId) }
+
+    suspend fun listBlockedUsers(): Result<List<BlockedUserEntryDto>> =
+        runCatching { api.listBlockedUsers() }
+
+    suspend fun blockUser(userId: String): Result<Unit> = runCatching {
+        api.blockUser(userId)
+    }
+
+    suspend fun unblockUser(userId: String): Result<Unit> = runCatching {
+        api.unblockUser(userId)
+    }
+
+    suspend fun reportUser(
+        userId: String,
+        reason: String,
+        details: String?,
+        conversationId: String?,
+    ): Result<Unit> = runCatching {
+        api.reportUser(
+            userId,
+            ReportUserRequestDto(
+                reason = reason,
+                details = details?.takeIf { it.isNotBlank() },
+                conversationId = conversationId,
+            ),
+        )
     }
 
     suspend fun completeOnboarding() {
@@ -103,12 +261,40 @@ class AuthRepository(
 
     suspend fun setNotificationsEnabled(enabled: Boolean) {
         sessionStore.setNotificationsEnabled(enabled)
+        runCatching {
+            if (sessionStore.current().isLoggedIn) {
+                api.updateUserSettings(UpdateProfileRequestDto(notificationsEnabled = enabled))
+            }
+        }
+    }
+
+    suspend fun removeSavedAccount(email: String) {
+        sessionStore.removeSavedAccount(email)
     }
 
     suspend fun logout() {
         val refresh = sessionStore.fastRefreshToken()
-        runCatching { api.logout(LogoutRequestDto(refreshToken = refresh.ifBlank { null })) }
+        val deviceId = sessionStore.getOrCreateDeviceId()
+        runCatching { api.unregisterCurrentDeviceToken(deviceId) }
+        runCatching {
+            api.logout(
+                LogoutRequestDto(
+                    refreshToken = refresh.ifBlank { null },
+                    deviceId = deviceId,
+                ),
+            )
+        }
+        clearLocalCachedData()
         sessionStore.clearAuth()
+    }
+
+    suspend fun logoutAllDevices(): Result<Unit> = runCatching {
+        api.logoutAll()
+        clearLocalCachedData()
+        sessionStore.clearAuth()
+    }
+
+    suspend fun clearLocalCachedData() {
         db.userDao().clear()
         db.pickupDao().clear()
         db.conversationDao().clear()
@@ -118,15 +304,23 @@ class AuthRepository(
     }
 
     private suspend fun persistAuth(resp: AuthResponseDto) {
+        val existingUserId = sessionStore.current().userId
+        if (existingUserId.isNotBlank() && existingUserId != resp.user.id) {
+            clearLocalCachedData()
+        }
         sessionStore.saveAuth(
             token = resp.accessToken,
             refreshToken = resp.refreshToken,
             role = UserRole.fromApi(resp.user.role),
             userId = resp.user.id,
+            goScrapId = resp.user.goScrapId,
             email = resp.user.email,
             name = resp.user.fullName,
             avatar = resp.user.avatarUrl.orEmpty(),
             phone = resp.user.phone.orEmpty(),
+            showOnlineStatus = resp.user.showOnlineStatus,
+            showLastSeen = resp.user.showLastSeen,
+            notificationsEnabled = resp.user.notificationsEnabled,
         )
     }
 }

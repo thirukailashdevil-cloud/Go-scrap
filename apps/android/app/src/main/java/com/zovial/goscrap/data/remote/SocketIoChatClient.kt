@@ -1,6 +1,7 @@
 package com.zovial.goscrap.data.remote
 
 import com.zovial.goscrap.BuildConfig
+import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
 import io.socket.client.IO
 import io.socket.client.Socket
@@ -19,6 +20,24 @@ data class SocketReadEvent(
     val readAt: String,
 )
 
+data class SocketDeliveredEvent(
+    val conversationId: String,
+    val userId: String,
+    val deliveredAt: String,
+)
+
+data class SocketTypingEvent(
+    val conversationId: String,
+    val userId: String,
+    val isTyping: Boolean,
+)
+
+data class SocketPresenceEvent(
+    val userId: String,
+    val isOnline: Boolean,
+    val lastSeenAt: String,
+)
+
 class SocketIoChatClient(private val json: Json) {
     private var socket: Socket? = null
 
@@ -28,8 +47,20 @@ class SocketIoChatClient(private val json: Json) {
     private val _incomingMessages = MutableSharedFlow<ChatMessageDto>(extraBufferCapacity = 64)
     val incomingMessages: SharedFlow<ChatMessageDto> = _incomingMessages.asSharedFlow()
 
+    private val _conversationUpdates = MutableSharedFlow<ChatConversationDto>(extraBufferCapacity = 32)
+    val conversationUpdates: SharedFlow<ChatConversationDto> = _conversationUpdates.asSharedFlow()
+
     private val _readEvents = MutableSharedFlow<SocketReadEvent>(extraBufferCapacity = 32)
     val readEvents: SharedFlow<SocketReadEvent> = _readEvents.asSharedFlow()
+
+    private val _deliveredEvents = MutableSharedFlow<SocketDeliveredEvent>(extraBufferCapacity = 32)
+    val deliveredEvents: SharedFlow<SocketDeliveredEvent> = _deliveredEvents.asSharedFlow()
+
+    private val _typingEvents = MutableSharedFlow<SocketTypingEvent>(extraBufferCapacity = 32)
+    val typingEvents: SharedFlow<SocketTypingEvent> = _typingEvents.asSharedFlow()
+
+    private val _presenceEvents = MutableSharedFlow<SocketPresenceEvent>(extraBufferCapacity = 32)
+    val presenceEvents: SharedFlow<SocketPresenceEvent> = _presenceEvents.asSharedFlow()
 
     fun connect(token: String) {
         if (token.isBlank()) return
@@ -60,6 +91,22 @@ class SocketIoChatClient(private val json: Json) {
                 _incomingMessages.tryEmit(msg)
             }
         }
+        client.on("conversation_updated") { args ->
+            val raw = args.firstOrNull()?.toString() ?: return@on
+            runCatching {
+                val conv = json.decodeFromString(ChatConversationDto.serializer(), raw)
+                _conversationUpdates.tryEmit(conv)
+            }
+        }
+        client.on("message_delivered") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val userId = obj.optString("userId")
+            val deliveredAt = obj.optString("deliveredAt")
+            if (convId.isNotBlank() && userId.isNotBlank()) {
+                _deliveredEvents.tryEmit(SocketDeliveredEvent(convId, userId, deliveredAt))
+            }
+        }
         client.on("message_read") { args ->
             val obj = args.firstOrNull() as? JSONObject ?: return@on
             val convId = obj.optString("conversationId")
@@ -67,6 +114,24 @@ class SocketIoChatClient(private val json: Json) {
             val readAt = obj.optString("readAt")
             if (convId.isNotBlank() && userId.isNotBlank()) {
                 _readEvents.tryEmit(SocketReadEvent(convId, userId, readAt))
+            }
+        }
+        client.on("typing_update") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val userId = obj.optString("userId")
+            val isTyping = obj.optBoolean("isTyping", true)
+            if (convId.isNotBlank() && userId.isNotBlank()) {
+                _typingEvents.tryEmit(SocketTypingEvent(convId, userId, isTyping))
+            }
+        }
+        client.on("presence_update") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val userId = obj.optString("userId")
+            val isOnline = obj.optBoolean("isOnline", false)
+            val lastSeenAt = obj.optString("lastSeenAt")
+            if (userId.isNotBlank()) {
+                _presenceEvents.tryEmit(SocketPresenceEvent(userId, isOnline, lastSeenAt))
             }
         }
 
@@ -79,12 +144,32 @@ class SocketIoChatClient(private val json: Json) {
         socket?.emit("join_conversation", payload)
     }
 
-    fun sendMessage(conversationId: String, body: String, clientMsgId: String) {
+    fun sendMessage(
+        conversationId: String,
+        body: String,
+        clientMsgId: String,
+        replyToId: String? = null,
+    ) {
         val payload = JSONObject()
             .put("conversationId", conversationId)
             .put("body", body)
             .put("clientMsgId", clientMsgId)
+        if (!replyToId.isNullOrBlank()) {
+            payload.put("replyToId", replyToId)
+        }
         socket?.emit("send_message", payload)
+    }
+
+    fun emitTyping(conversationId: String, isTyping: Boolean) {
+        val payload = JSONObject()
+            .put("conversationId", conversationId)
+            .put("isTyping", isTyping)
+        socket?.emit("typing", payload)
+    }
+
+    fun markDelivered(conversationId: String) {
+        val payload = JSONObject().put("conversationId", conversationId)
+        socket?.emit("mark_delivered", payload)
     }
 
     fun markRead(conversationId: String) {

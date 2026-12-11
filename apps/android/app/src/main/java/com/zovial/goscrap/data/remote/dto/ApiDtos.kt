@@ -12,15 +12,29 @@ data class HealthResponseDto(
 @Serializable
 data class UserDto(
     val id: String = "",
+    val goScrapId: String = "",
     val email: String = "",
     val fullName: String = "",
     val phone: String? = null,
     val role: String = "CUSTOMER",
+    val isEmailVerified: Boolean = false,
+    val showOnlineStatus: Boolean = true,
+    val showLastSeen: Boolean = true,
+    val notificationsEnabled: Boolean = true,
     val avatarUrl: String? = null,
     val isActive: Boolean = true,
     val isOnline: Boolean = false,
     val lastSeenAt: String? = null,
     val createdAt: String = "",
+)
+
+@Serializable
+data class SavedAccountEntry(
+    val email: String,
+    val fullName: String,
+    val goScrapId: String = "",
+    val role: String = "CUSTOMER",
+    val avatarUrl: String = "",
 )
 
 @Serializable
@@ -32,12 +46,47 @@ data class AuthResponseDto(
 )
 
 @Serializable
+data class SendOtpRequestDto(
+    val email: String,
+    val purpose: String,
+    val fullName: String? = null,
+    val phone: String? = null,
+    val password: String? = null,
+)
+
+@Serializable
+data class SendOtpResponseDto(
+    val ok: Boolean = true,
+    val message: String = "",
+    val expiresInSeconds: Int = 300,
+    val resendCooldownSeconds: Int = 60,
+)
+
+@Serializable
+data class VerifyOtpRequestDto(
+    val email: String,
+    val otp: String,
+    val purpose: String,
+    val fullName: String? = null,
+    val phone: String? = null,
+    val password: String? = null,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val platform: String = "android",
+    val fcmToken: String? = null,
+    val deviceInfo: String? = "Android",
+)
+
+@Serializable
 data class RegisterRequestDto(
     val email: String,
     val password: String,
     val fullName: String,
     val phone: String? = null,
     val deviceInfo: String? = "Android",
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val fcmToken: String? = null,
 )
 
 @Serializable
@@ -45,27 +94,73 @@ data class LoginRequestDto(
     val email: String,
     val password: String,
     val deviceInfo: String? = "Android",
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val fcmToken: String? = null,
 )
 
 @Serializable
 data class RefreshRequestDto(
     val refreshToken: String,
+    val deviceId: String? = null,
 )
 
 @Serializable
 data class LogoutRequestDto(
     val refreshToken: String? = null,
+    val deviceId: String? = null,
+    val fcmToken: String? = null,
 )
 
 @Serializable
 data class UpdateProfileRequestDto(
     val fullName: String? = null,
     val phone: String? = null,
+    val showOnlineStatus: Boolean? = null,
+    val showLastSeen: Boolean? = null,
+    val notificationsEnabled: Boolean? = null,
 )
 
 @Serializable
 data class UpdateFcmTokenRequestDto(
     val fcmToken: String,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val platform: String = "android",
+)
+
+@Serializable
+data class RegisterDeviceTokenRequestDto(
+    val fcmToken: String,
+    val deviceId: String,
+    val deviceName: String? = null,
+    val platform: String = "android",
+)
+
+@Serializable
+data class PublicCustomerProfileDto(
+    val id: String = "",
+    val goScrapId: String = "",
+    val fullName: String = "",
+    val avatarUrl: String? = null,
+    val isOnline: Boolean = false,
+    val lastSeenAt: String? = null,
+    val isSelf: Boolean = false,
+    val isBlocked: Boolean = false,
+    val hasBlockedMe: Boolean = false,
+)
+
+@Serializable
+data class BlockedUserEntryDto(
+    val blockedAt: String = "",
+    val user: PublicCustomerProfileDto = PublicCustomerProfileDto(),
+)
+
+@Serializable
+data class ReportUserRequestDto(
+    val reason: String,
+    val details: String? = null,
+    val conversationId: String? = null,
 )
 
 @Serializable
@@ -351,13 +446,30 @@ data class ChatMessageReadDto(
 )
 
 @Serializable
+data class ChatReplySenderDto(
+    val id: String = "",
+    val fullName: String = "",
+)
+
+@Serializable
+data class ChatReplyPreviewDto(
+    val id: String = "",
+    val body: String = "",
+    val messageType: String = "TEXT",
+    val sender: ChatReplySenderDto? = null,
+)
+
+@Serializable
 data class ChatMessageDto(
     val id: String = "",
     val conversationId: String = "",
     val senderId: String = "",
     val clientMsgId: String? = null,
+    val replyToId: String? = null,
+    val replyTo: ChatReplyPreviewDto? = null,
     val body: String = "",
     val messageType: String = "TEXT",
+    val deliveredAt: String? = null,
     val createdAt: String = "",
     val sender: UserDto? = null,
     val attachments: List<ChatAttachmentDto> = emptyList(),
@@ -374,6 +486,7 @@ data class ChatConversationDto(
     val participants: List<ChatParticipantDto> = emptyList(),
     val lastMessage: ChatMessageDto? = null,
     val unreadCount: Int = 0,
+    val isBlocked: Boolean = false,
     val pickup: PickupDto? = null,
 )
 
@@ -381,14 +494,22 @@ data class ChatConversationDto(
 data class CreateConversationRequestDto(
     val pickupId: String? = null,
     val recipientUserId: String? = null,
+    val goScrapId: String? = null,
     val type: String? = null,
     val title: String? = null,
+)
+
+@Serializable
+data class CreateDirectConversationRequestDto(
+    val recipientUserId: String? = null,
+    val goScrapId: String? = null,
 )
 
 @Serializable
 data class SendMessageRequestDto(
     val body: String,
     val clientMsgId: String? = null,
+    val replyToId: String? = null,
     val messageType: String? = "TEXT",
 )
 

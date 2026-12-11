@@ -52,7 +52,9 @@ fun ChatDetailScreen(
     onRetry: (String) -> Unit,
     onTyping: () -> Unit,
     onMarkMessageRead: (MessageEntity) -> Unit,
-    onToggleBlock: (String) -> Unit,
+    onToggleBlock: (peerId: String, currentlyBlocked: Boolean) -> Unit,
+    onViewPublicProfile: (peerId: String) -> Unit,
+    onDismissPublicProfile: () -> Unit,
     onReport: (peerId: String, reason: String, details: String) -> Unit,
     onClearMessages: () -> Unit,
 ) {
@@ -67,15 +69,42 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri -> attachmentUri = uri }
 
+    var prevMessageCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            if (prevMessageCount == 0 || messages.size > prevMessageCount && listState.firstVisibleItemIndex > 1) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+            prevMessageCount = messages.size
             messages.forEach { msg ->
                 if (msg.senderId != myUserId && msg.status != "READ") {
                     onMarkMessageRead(msg)
                 }
             }
         }
+    }
+
+    LaunchedEffect(listState, uiState.hasMorePages, uiState.isLoadingMore) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.isScrollInProgress }
+            .collect { (firstIdx, _) ->
+                if (firstIdx == 0 && uiState.hasMorePages && !uiState.isLoadingMore && messages.isNotEmpty()) {
+                    onLoadMore()
+                }
+            }
+    }
+
+    uiState.inspectedProfile?.let { profile ->
+        PublicProfileSheet(
+            profile = profile,
+            onDismiss = onDismissPublicProfile,
+            onToggleBlock = {
+                onToggleBlock(profile.id, profile.isBlocked)
+            },
+            onReport = {
+                onDismissPublicProfile()
+                showReportDialog = true
+            },
+        )
     }
 
     if (showReportDialog && conversation != null) {
@@ -149,13 +178,18 @@ fun ChatDetailScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val subtitle = when {
+                                val statusPart = when {
                                     conversation.isBlocked -> "Blocked"
                                     conversation.isPeerTyping -> "typing..."
                                     conversation.peerOnline -> "Online"
                                     conversation.peerLastSeen.isNotBlank() ->
                                         "Last seen ${PbHelpers.formatDateLabel(conversation.peerLastSeen)}"
                                     else -> "GO SCRAP Member"
+                                }
+                                val subtitle = if (conversation.peerGoScrapId.isNotBlank()) {
+                                    "${conversation.peerGoScrapId} · $statusPart"
+                                } else {
+                                    statusPart
                                 }
                                 Text(
                                     text = subtitle,
@@ -179,12 +213,22 @@ fun ChatDetailScreen(
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Options")
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                if (conversation.peerId.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text("View Public Profile") },
+                                        leadingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            onViewPublicProfile(conversation.peerId)
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(if (conversation.isBlocked) "Unblock User" else "Block User") },
                                     leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },
                                     onClick = {
                                         showMenu = false
-                                        onToggleBlock(conversation.peerId)
+                                        onToggleBlock(conversation.peerId, conversation.isBlocked)
                                     },
                                 )
                                 DropdownMenuItem(

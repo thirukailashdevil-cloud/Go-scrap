@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         MessageEntity::class,
         NotificationEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class GoScrapDatabase : RoomDatabase() {

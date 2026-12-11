@@ -56,6 +56,15 @@ interface ConversationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(conversation: ConversationEntity)
 
+    @Query("UPDATE conversations SET isPeerTyping = :isTyping WHERE id = :id")
+    suspend fun updateTyping(id: String, isTyping: Boolean)
+
+    @Query("UPDATE conversations SET peerOnline = :isOnline, peerLastSeen = :lastSeen WHERE peerId = :peerId")
+    suspend fun updatePeerPresence(peerId: String, isOnline: Boolean, lastSeen: String)
+
+    @Query("UPDATE conversations SET isBlocked = :isBlocked WHERE id = :id")
+    suspend fun updateBlocked(id: String, isBlocked: Boolean)
+
     @Query("DELETE FROM conversations")
     suspend fun clear()
 }
@@ -70,6 +79,15 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE serverId = :serverId LIMIT 1")
     suspend fun findByServerId(serverId: String): MessageEntity?
+
+    @Query("SELECT MIN(createdIso) FROM messages WHERE conversationId = :conversationId AND serverId IS NOT NULL")
+    suspend fun getOldestServerCreatedIso(conversationId: String): String?
+
+    @Query("UPDATE messages SET status = 'DELIVERED' WHERE conversationId = :conversationId AND senderId = :myUserId AND status = 'SENT'")
+    suspend fun markSentAsDelivered(conversationId: String, myUserId: String)
+
+    @Query("UPDATE messages SET status = 'READ' WHERE conversationId = :conversationId AND senderId = :myUserId AND status IN ('SENT', 'DELIVERED')")
+    suspend fun markSentAsRead(conversationId: String, myUserId: String)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(message: MessageEntity)

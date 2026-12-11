@@ -1,6 +1,7 @@
 package com.zovial.goscrap
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -29,6 +30,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.core.theme.GoScrapTheme
 import com.zovial.goscrap.data.local.UserRole
+import com.zovial.goscrap.notifications.GoScrapFirebaseMessagingService
 import com.zovial.goscrap.ui.admin.AdminDashboardScreen
 import com.zovial.goscrap.ui.admin.AdminManageScreen
 import com.zovial.goscrap.ui.admin.AdminPickupsScreen
@@ -43,6 +45,7 @@ import com.zovial.goscrap.ui.auth.SplashScreen
 import com.zovial.goscrap.ui.chat.ChatDetailScreen
 import com.zovial.goscrap.ui.chat.ChatInboxScreen
 import com.zovial.goscrap.ui.chat.ChatViewModel
+import com.zovial.goscrap.ui.chat.NewChatScreen
 import com.zovial.goscrap.ui.home.HomeScreen
 import com.zovial.goscrap.ui.materials.MaterialsScreen
 import com.zovial.goscrap.ui.navigation.MainScaffold
@@ -56,9 +59,23 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private var deepLinkConversationId by mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { deepLinkConversationId = it }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        deepLinkConversationId = intent
+            ?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
+            ?.takeIf { it.isNotBlank() }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -110,7 +127,7 @@ class MainActivity : ComponentActivity() {
 
             val coroutineScope = rememberCoroutineScope()
 
-            LaunchedEffect(session.isLoggedIn, session.role) {
+            LaunchedEffect(session.isLoggedIn, session.userId, session.role) {
                 if (session.isLoggedIn) {
                     chatViewModel.startRealtime()
                     profileViewModel.refreshProfile()
@@ -165,6 +182,16 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
+
+                LaunchedEffect(deepLinkConversationId, session.isLoggedIn, currentRoute) {
+                    val targetConv = deepLinkConversationId
+                    if (!targetConv.isNullOrBlank() && session.isLoggedIn && currentRoute != Routes.SPLASH) {
+                        deepLinkConversationId = null
+                        navController.navigate(Routes.chatDetail(targetConv)) {
+                            launchSingleTop = true
+                        }
+                    }
+                }
 
                 val homeForRole: (UserRole) -> String = { role ->
                     when (role) {
@@ -230,7 +257,16 @@ class MainActivity : ComponentActivity() {
                         composable(Routes.LOGIN) {
                             LoginScreen(
                                 state = authState,
-                                onLogin = { email, pass ->
+                                onSendLoginOtp = { email -> authViewModel.sendLoginOtp(email) },
+                                onVerifyLoginOtp = { email, otp ->
+                                    authViewModel.verifyLoginOtp(email, otp) { role ->
+                                        navController.navigate(homeForRole(role)) {
+                                            popUpTo(Routes.LOGIN) { inclusive = true }
+                                        }
+                                    }
+                                },
+                                onChangeLoginEmail = { authViewModel.changeLoginEmail() },
+                                onLoginWithPassword = { email, pass ->
                                     authViewModel.login(email, pass) { role ->
                                         navController.navigate(homeForRole(role)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
@@ -249,13 +285,17 @@ class MainActivity : ComponentActivity() {
                         composable(Routes.REGISTER) {
                             RegisterScreen(
                                 state = authState,
-                                onRegister = { name, email, phone, pass, confirm ->
-                                    authViewModel.register(name, email, phone, pass, confirm) { role ->
+                                onSendRegisterOtp = { name, email, phone, pass ->
+                                    authViewModel.sendRegisterOtp(name, email, phone, pass)
+                                },
+                                onVerifyRegisterOtp = { name, email, phone, pass, otp ->
+                                    authViewModel.verifyRegisterOtp(name, email, phone, pass, otp) { role ->
                                         navController.navigate(homeForRole(role)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
+                                onChangeEmail = { authViewModel.changeRegisterEmail() },
                                 onBackToLogin = { navController.popBackStack() },
                                 onClearMessages = { authViewModel.clearMessages() },
                             )
@@ -397,15 +437,43 @@ class MainActivity : ComponentActivity() {
                                     uiState = chatUiState,
                                     isSseConnected = isSocketConnected,
                                     onRefresh = { chatViewModel.refreshConversations() },
-                                    onSearchMembers = { chatViewModel.searchMembers(it) },
-                                    onOpenConversation = { id -> navController.navigate(Routes.chatDetail(id)) },
-                                    onStartChatWithUser = { peerId ->
-                                        chatViewModel.openConversationWithUser(peerId) { convId ->
-                                            navController.navigate(Routes.chatDetail(convId))
-                                        }
+                                    onOpenNewChat = {
+                                        chatViewModel.clearDiscoverySearch()
+                                        navController.navigate(Routes.NEW_CHAT)
                                     },
+                                    onOpenConversation = { id -> navController.navigate(Routes.chatDetail(id)) },
                                 )
                             }
+                        }
+
+                        composable(Routes.NEW_CHAT) {
+                            NewChatScreen(
+                                myGoScrapId = session.goScrapId,
+                                uiState = chatUiState,
+                                onBack = { navController.popBackStack() },
+                                onSearchById = { query -> chatViewModel.searchCustomerByGoScrapId(query) },
+                                onStartDirectChat = { goScrapId ->
+                                    chatViewModel.startDirectChatWithGoScrapId(goScrapId) { convId ->
+                                        navController.navigate(Routes.chatDetail(convId)) {
+                                            popUpTo(Routes.CHAT)
+                                        }
+                                    }
+                                },
+                                onStartSupportChat = {
+                                    chatViewModel.openConversationWithUser("support") { convId ->
+                                        navController.navigate(Routes.chatDetail(convId)) {
+                                            popUpTo(Routes.CHAT)
+                                        }
+                                    }
+                                },
+                                onToggleBlock = { userId, currentlyBlocked ->
+                                    chatViewModel.toggleBlock(userId, currentlyBlocked = currentlyBlocked)
+                                },
+                                onReport = { userId, reason, details ->
+                                    chatViewModel.reportUser(userId, "", reason, details)
+                                },
+                                onClearSearch = { chatViewModel.clearDiscoverySearch() },
+                            )
                         }
 
                         composable(
@@ -418,8 +486,22 @@ class MainActivity : ComponentActivity() {
                             val messages by chatViewModel.observeMessages(conversationId)
                                 .collectAsStateWithLifecycle(initialValue = emptyList())
 
-                            LaunchedEffect(conversation?.id) {
-                                conversation?.let { chatViewModel.loadInitialMessages(it) }
+                            LaunchedEffect(conversation?.id ?: conversationId) {
+                                val target = conversation ?: com.zovial.goscrap.data.local.db.ConversationEntity(
+                                    id = conversationId,
+                                    peerId = "",
+                                    peerName = "Conversation",
+                                    peerAvatarUrl = "",
+                                    peerOnline = false,
+                                    peerLastSeen = "",
+                                    lastMessage = "",
+                                    lastMessageAt = "",
+                                    unreadCount = 0,
+                                    isPeerTyping = false,
+                                    isParticipantA = true,
+                                    isBlocked = false,
+                                )
+                                chatViewModel.loadInitialMessages(target)
                             }
 
                             ChatDetailScreen(
@@ -435,7 +517,11 @@ class MainActivity : ComponentActivity() {
                                 onRetry = { chatViewModel.retryMessage(it) },
                                 onTyping = { conversation?.let { chatViewModel.onTyping(it) } },
                                 onMarkMessageRead = { msg -> chatViewModel.markIncomingMessageRead(msg, session.userId) },
-                                onToggleBlock = { peerId -> chatViewModel.toggleBlock(peerId) },
+                                onToggleBlock = { peerId, currentlyBlocked ->
+                                    chatViewModel.toggleBlock(peerId, conversationId, currentlyBlocked)
+                                },
+                                onViewPublicProfile = { peerId -> chatViewModel.loadPublicProfile(peerId) },
+                                onDismissPublicProfile = { chatViewModel.dismissInspectedProfile() },
                                 onReport = { peerId, reason, details ->
                                     chatViewModel.reportUser(peerId, conversationId, reason, details)
                                 },
@@ -457,8 +543,26 @@ class MainActivity : ComponentActivity() {
                                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                     onOpenSupport = { navController.navigate(Routes.SUPPORT) },
+                                    onSwitchAccount = { targetEmail ->
+                                        profileViewModel.logout {
+                                            authViewModel.prepareSwitchEmail(targetEmail)
+                                            navController.navigate(Routes.LOGIN) {
+                                                popUpTo(0) { inclusive = true }
+                                            }
+                                        }
+                                    },
+                                    onRemoveSavedAccount = { profileViewModel.removeSavedAccount(it) },
                                     onLogout = {
                                         profileViewModel.logout {
+                                            authViewModel.prepareSwitchEmail("")
+                                            navController.navigate(Routes.LOGIN) {
+                                                popUpTo(0) { inclusive = true }
+                                            }
+                                        }
+                                    },
+                                    onLogoutAllDevices = {
+                                        profileViewModel.logoutAllDevices {
+                                            authViewModel.prepareSwitchEmail("")
                                             navController.navigate(Routes.LOGIN) {
                                                 popUpTo(0) { inclusive = true }
                                             }
@@ -498,6 +602,8 @@ class MainActivity : ComponentActivity() {
                                 onBack = { navController.popBackStack() },
                                 onToggleDarkTheme = { profileViewModel.setDarkTheme(it) },
                                 onToggleNotifications = { profileViewModel.setNotificationsEnabled(it) },
+                                onToggleShowOnlineStatus = { profileViewModel.setShowOnlineStatus(it) },
+                                onToggleShowLastSeen = { profileViewModel.setShowLastSeen(it) },
                             )
                         }
 

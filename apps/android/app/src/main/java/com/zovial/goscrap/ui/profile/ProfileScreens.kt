@@ -22,7 +22,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.zovial.goscrap.BuildConfig
@@ -37,6 +39,7 @@ import com.zovial.goscrap.ui.components.SectionHeader
 import com.zovial.goscrap.ui.components.StatusPill
 import com.zovial.goscrap.ui.components.UserAvatar
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     session: UserSession,
@@ -48,11 +51,19 @@ fun ProfileScreen(
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSupport: () -> Unit,
+    onSwitchAccount: (targetEmail: String) -> Unit,
+    onRemoveSavedAccount: (email: String) -> Unit,
     onLogout: () -> Unit,
+    onLogoutAllDevices: () -> Unit,
     onClearMessages: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var editing by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showLogoutAllDialog by remember { mutableStateOf(false) }
+    var showSwitchSheet by remember { mutableStateOf(false) }
+    var copiedNotice by remember { mutableStateOf(false) }
     var name by remember(session.name) { mutableStateOf(session.name) }
     var phone by remember(session.phone) { mutableStateOf(session.phone) }
 
@@ -65,8 +76,8 @@ fun ProfileScreen(
     if (showLogoutDialog) {
         AlertDialog(
             onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Sign out of GO SCRAP?") },
-            text = { Text("Your local cached messages and drafts will be cleared from this device.") },
+            title = { Text("Sign out of this device?") },
+            text = { Text("Active session tokens, device notification registration, and cached chats on this phone will be cleared.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -79,6 +90,103 @@ fun ProfileScreen(
                 TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
             },
         )
+    }
+
+    if (showLogoutAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showLogoutAllDialog = false },
+            title = { Text("Sign out of ALL devices?") },
+            text = { Text("Every active session and notification token for this GoScrap account across all phones will be revoked.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showLogoutAllDialog = false
+                        onLogoutAllDevices()
+                    },
+                ) { Text("Log out all", color = GoScrapColors.ErrorCoral) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLogoutAllDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showSwitchSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSwitchSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Switch or Add Account", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Switching clears cached conversations on this device and requires Email OTP verification for the target account.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                session.savedAccounts.forEach { acc ->
+                    val isCurrent = acc.email.equals(session.email, ignoreCase = true)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isCurrent) {
+                                showSwitchSheet = false
+                                onSwitchAccount(acc.email)
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isCurrent) GoScrapColors.EcoGreenMutedBg else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isCurrent) GoScrapColors.EcoGreen else MaterialTheme.colorScheme.outline,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            UserAvatar(name = acc.fullName.ifBlank { acc.email }, avatarUrl = acc.avatarUrl, size = 40.dp, isOnline = isCurrent)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(acc.fullName.ifBlank { acc.email }, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    listOf(acc.goScrapId, acc.email).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isCurrent) {
+                                StatusPill(label = "ACTIVE", color = GoScrapColors.EcoGreen)
+                            } else {
+                                IconButton(onClick = { onRemoveSavedAccount(acc.email) }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Remove saved account")
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        showSwitchSheet = false
+                        onSwitchAccount("")
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = GoScrapColors.EcoGreen,
+                        contentColor = GoScrapColors.PureWhite,
+                    ),
+                ) {
+                    Icon(Icons.Outlined.PersonAddAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add / Sign in to Another Account (OTP)", fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
     }
 
     LazyColumn(
@@ -157,6 +265,63 @@ fun ProfileScreen(
                         InfoLine("Saved Addresses", "${uiState.addresses.size} saved")
                     }
 
+                    if (session.goScrapId.isNotBlank()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = GoScrapColors.EcoGreenMutedBg,
+                            border = BorderStroke(1.dp, GoScrapColors.EcoGreen.copy(alpha = 0.4f)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("MY GOSCRAP ID", style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
+                                Text(
+                                    text = session.goScrapId,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(session.goScrapId))
+                                            copiedNotice = true
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (copiedNotice) "Copied!" else "Copy ID")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(
+                                                    Intent.EXTRA_TEXT,
+                                                    "Connect with me on GoScrap! My GoScrap ID is: ${session.goScrapId}",
+                                                )
+                                            }
+                                            context.startActivity(Intent.createChooser(shareIntent, "Share GoScrap ID"))
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = GoScrapColors.EcoGreen,
+                                            contentColor = GoScrapColors.PureWhite,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Share ID")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (uiState.error != null) {
                         Text(uiState.error, color = GoScrapColors.ErrorCoral, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -199,6 +364,13 @@ fun ProfileScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     ProfileMenuRow(
+                        icon = Icons.Outlined.SwapHoriz,
+                        title = "Switch / Add Account",
+                        subtitle = "${session.savedAccounts.size.coerceAtLeast(1)} account(s) on this device",
+                        onClick = { showSwitchSheet = true },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    ProfileMenuRow(
                         icon = Icons.Outlined.SupportAgent,
                         title = "Help & Support",
                         subtitle = "Hotlines, FAQ & support tickets",
@@ -209,17 +381,25 @@ fun ProfileScreen(
         }
 
         item {
-            OutlinedButton(
-                onClick = { showLogoutDialog = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, GoScrapColors.ErrorCoral.copy(alpha = 0.6f)),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = GoScrapColors.ErrorCoral)
-                Spacer(Modifier.width(8.dp))
-                Text("SIGN OUT", color = GoScrapColors.ErrorCoral, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { showLogoutDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, GoScrapColors.ErrorCoral.copy(alpha = 0.6f)),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = GoScrapColors.ErrorCoral)
+                    Spacer(Modifier.width(8.dp))
+                    Text("SIGN OUT (THIS DEVICE)", color = GoScrapColors.ErrorCoral, fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = { showLogoutAllDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Log out from all devices", color = GoScrapColors.ErrorCoral)
+                }
             }
         }
     }
@@ -310,6 +490,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
+    onToggleShowOnlineStatus: (Boolean) -> Unit,
+    onToggleShowLastSeen: (Boolean) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -361,6 +543,30 @@ fun SettingsScreen(
                                 Text("Receive pickup and chat alerts", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Switch(checked = session.notificationsEnabled, onCheckedChange = onToggleNotifications)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Show Online Status", style = MaterialTheme.typography.titleMedium)
+                                Text("Allow other customers to see when you are active", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = session.showOnlineStatus, onCheckedChange = onToggleShowOnlineStatus)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Show Last Seen", style = MaterialTheme.typography.titleMedium)
+                                Text("Share your last seen timestamp in direct chats", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = session.showLastSeen, onCheckedChange = onToggleShowLastSeen)
                         }
                     }
                 }

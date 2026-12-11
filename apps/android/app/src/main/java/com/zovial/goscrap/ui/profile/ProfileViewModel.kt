@@ -154,6 +154,42 @@ class ProfileViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.authRepository.setNotificationsEnabled(enabled) }
     }
 
+    fun setShowOnlineStatus(enabled: Boolean) {
+        viewModelScope.launch {
+            container.authRepository.updatePrivacyAndNotifications(showOnlineStatus = enabled)
+        }
+    }
+
+    fun setShowLastSeen(enabled: Boolean) {
+        viewModelScope.launch {
+            container.authRepository.updatePrivacyAndNotifications(showLastSeen = enabled)
+        }
+    }
+
+    fun removeSavedAccount(email: String) {
+        viewModelScope.launch {
+            container.authRepository.removeSavedAccount(email)
+        }
+    }
+
+    fun logoutAllDevices(onDone: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSaving = true, error = null)
+            container.chatRepository.stopRealtime()
+            container.authRepository.logoutAllDevices()
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(isSaving = false)
+                    onDone()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isSaving = false,
+                        error = PbHelpers.parseErrorMessage(err, "Failed to log out from all devices"),
+                    )
+                }
+        }
+    }
+
     fun loadSupportTickets() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoadingTickets = true, supportError = null)

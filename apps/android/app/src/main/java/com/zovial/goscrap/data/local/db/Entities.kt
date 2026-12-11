@@ -35,7 +35,9 @@ data class PickupEntity(
 @Entity(tableName = "conversations")
 data class ConversationEntity(
     @PrimaryKey val id: String,
+    val type: String = "PICKUP_CHAT",
     val peerId: String,
+    val peerGoScrapId: String = "",
     val peerName: String,
     val peerAvatarUrl: String,
     val peerOnline: Boolean,

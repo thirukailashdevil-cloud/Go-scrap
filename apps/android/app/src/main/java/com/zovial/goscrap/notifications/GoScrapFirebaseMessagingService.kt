@@ -43,11 +43,15 @@ class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
         }
         val title = message.notification?.title ?: message.data["title"] ?: "GO SCRAP"
         val body = message.notification?.body ?: message.data["body"] ?: "You have a new update."
-        showLocalNotification(this, title, body)
+        val conversationId = message.data["conversationId"]
+        val type = message.data["type"]
+        showLocalNotification(this, title, body, conversationId, type)
     }
 
     companion object {
         const val CHANNEL_ID = "goscrap_updates"
+        const val EXTRA_CONVERSATION_ID = "conversationId"
+        const val EXTRA_NOTIFICATION_TYPE = "notificationType"
 
         fun ensureChannel(context: Context) {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -61,7 +65,13 @@ class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
             nm.createNotificationChannel(channel)
         }
 
-        fun showLocalNotification(context: Context, title: String, body: String) {
+        fun showLocalNotification(
+            context: Context,
+            title: String,
+            body: String,
+            conversationId: String? = null,
+            notificationType: String? = null,
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val granted = ContextCompat.checkSelfPermission(
                     context,
@@ -71,11 +81,18 @@ class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
             }
             ensureChannel(context)
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (!conversationId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
+                }
+                if (!notificationType.isNullOrBlank()) {
+                    putExtra(EXTRA_NOTIFICATION_TYPE, notificationType)
+                }
             }
+            val requestCode = conversationId?.hashCode() ?: System.currentTimeMillis().toInt()
             val pi = PendingIntent.getActivity(
                 context,
-                0,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
