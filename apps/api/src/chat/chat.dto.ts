@@ -1,6 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ChatConversationType, ChatMessageType } from '@prisma/client';
-import { IsEnum, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import {
+  IsEnum,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MinLength,
+} from 'class-validator';
 
 export class CreateConversationDto {
   @ApiPropertyOptional()
@@ -13,6 +19,11 @@ export class CreateConversationDto {
   @IsUUID()
   recipientUserId?: string;
 
+  @ApiPropertyOptional({ example: 'GS-100002' })
+  @IsOptional()
+  @IsString()
+  goScrapId?: string;
+
   @ApiPropertyOptional({ enum: ChatConversationType })
   @IsOptional()
   @IsEnum(ChatConversationType)
@@ -22,6 +33,18 @@ export class CreateConversationDto {
   @IsOptional()
   @IsString()
   title?: string;
+}
+
+export class CreateDirectConversationDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  recipientUserId?: string;
+
+  @ApiPropertyOptional({ example: 'GS-100002' })
+  @IsOptional()
+  @IsString()
+  goScrapId?: string;
 }
 
 export class SendMessageDto {
@@ -35,8 +58,47 @@ export class SendMessageDto {
   @IsString()
   clientMsgId?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  replyToId?: string;
+
   @ApiPropertyOptional({ enum: ChatMessageType })
   @IsOptional()
   @IsEnum(ChatMessageType)
   messageType?: ChatMessageType;
+}
+
+export class RegisterDeviceTokenDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(8)
+  fcmToken: string;
+
+  @ApiProperty({ example: 'android-device-uuid' })
+  @IsString()
+  @MinLength(4)
+  deviceId: string;
+
+  @ApiPropertyOptional({ example: 'Motorola Edge 70 Fusion' })
+  @IsOptional()
+  @IsString()
+  deviceName?: string;
+
+  @ApiPropertyOptional({ example: 'android' })
+  @IsOptional()
+  @IsString()
+  platform?: string;
+}
+
+export class UnregisterDeviceTokenDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  fcmToken?: string;
 }

@@ -4,20 +4,25 @@ import {
   Get,
   Patch,
   Post,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   LoginDto,
+  LogoutDto,
   RefreshTokenDto,
   RegisterDto,
+  SendOtpDto,
   UpdateFcmTokenDto,
   UpdateProfileDto,
+  VerifyOtpDto,
 } from './auth.dto';
 import { AuthService } from './auth.service';
 
@@ -25,6 +30,23 @@ import { AuthService } from './auth.service';
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
+  @Post('send-otp')
+  sendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+        ?.split(',')[0]
+        ?.trim() ||
+      req.ip ||
+      req.socket?.remoteAddress;
+    return this.authService.sendOtp(dto, clientIp);
+  }
+
+  @Post('verify-otp')
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.authService.verifyOtp(dto);
+  }
 
   @Post('register')
   register(@Body() dto: RegisterDto) {
@@ -44,11 +66,15 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @Post('logout')
-  logout(
-    @CurrentUser() user: AuthUser,
-    @Body() body?: Partial<RefreshTokenDto>,
-  ) {
-    return this.authService.logout(user.id, body?.refreshToken);
+  logout(@CurrentUser() user: AuthUser, @Body() body?: LogoutDto) {
+    return this.authService.logout(user.id, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('logout-all')
+  logoutAll(@CurrentUser() user: AuthUser) {
+    return this.authService.logoutAll(user.id);
   }
 
   @ApiBearerAuth()
@@ -86,6 +112,6 @@ export class AuthController {
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdateFcmTokenDto,
   ) {
-    return this.authService.updateFcmToken(user.id, dto.fcmToken);
+    return this.authService.updateFcmToken(user.id, dto);
   }
 }

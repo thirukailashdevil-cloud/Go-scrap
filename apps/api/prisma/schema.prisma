@@ -60,25 +60,40 @@ enum ChatMessageType {
   SYSTEM
 }
 
+enum OtpPurpose {
+  REGISTER
+  LOGIN
+}
+
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  email        String    @unique
-  passwordHash String    @map("password_hash")
-  fullName     String    @map("full_name")
-  phone        String?
-  role         UserRole  @default(CUSTOMER)
-  avatarKey    String?   @map("avatar_key")
-  avatarUrl    String?   @map("avatar_url")
-  fcmToken     String?   @map("fcm_token")
-  isActive     Boolean   @default(true) @map("is_active")
-  isOnline     Boolean   @default(false) @map("is_online")
-  lastSeenAt   DateTime? @map("last_seen_at")
-  legacyPbId   String?   @unique @map("legacy_pb_id")
-  mustReauth   Boolean   @default(false) @map("must_reauth")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  id                   String    @id @default(uuid()) @db.Uuid
+  goScrapId            String    @unique @default(dbgenerated("('GS-' || nextval('goscrap_user_id_seq')::text)")) @map("go_scrap_id")
+  email                String    @unique
+  passwordHash         String?   @map("password_hash")
+  fullName             String    @map("full_name")
+  phone                String?
+  role                 UserRole  @default(CUSTOMER)
+  isEmailVerified      Boolean   @default(false) @map("is_email_verified")
+  showOnlineStatus     Boolean   @default(true) @map("show_online_status")
+  showLastSeen         Boolean   @default(true) @map("show_last_seen")
+  notificationsEnabled Boolean   @default(true) @map("notifications_enabled")
+  avatarKey            String?   @map("avatar_key")
+  avatarUrl            String?   @map("avatar_url")
+  fcmToken             String?   @map("fcm_token")
+  isActive             Boolean   @default(true) @map("is_active")
+  isOnline             Boolean   @default(false) @map("is_online")
+  lastSeenAt           DateTime? @map("last_seen_at")
+  legacyPbId           String?   @unique @map("legacy_pb_id")
+  mustReauth           Boolean   @default(false) @map("must_reauth")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
 
   refreshTokens         RefreshToken[]
+  devices               UserDevice[]
+  blockedUsers          BlockedUser[]         @relation("BlockerUsers")
+  blockedBy             BlockedUser[]         @relation("BlockedTargetUsers")
+  reportsFiled          UserReport[]          @relation("ReporterUsers")
+  reportsReceived       UserReport[]          @relation("ReportedTargetUsers")
   addresses             Address[]
   customerPickups       Pickup[]              @relation("CustomerPickups")
   assignedPickups       Pickup[]              @relation("AgentPickups")
@@ -101,6 +116,7 @@ model RefreshToken {
   id         String    @id @default(uuid()) @db.Uuid
   userId     String    @map("user_id") @db.Uuid
   tokenHash  String    @map("token_hash")
+  deviceKey  String?   @map("device_key")
   deviceInfo String?   @map("device_info")
   expiresAt  DateTime  @map("expires_at")
   revokedAt  DateTime? @map("revoked_at")
@@ -109,7 +125,78 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, deviceKey])
   @@map("refresh_tokens")
+}
+
+model EmailOtp {
+  id                  String     @id @default(uuid()) @db.Uuid
+  email               String
+  purpose             OtpPurpose
+  otpHash             String     @map("otp_hash")
+  pendingName         String?    @map("pending_name")
+  pendingPhone        String?    @map("pending_phone")
+  pendingPasswordHash String?    @map("pending_password_hash")
+  requestIp           String?    @map("request_ip")
+  attempts            Int        @default(0)
+  maxAttempts         Int        @default(5) @map("max_attempts")
+  expiresAt           DateTime   @map("expires_at")
+  usedAt              DateTime?  @map("used_at")
+  createdAt           DateTime   @default(now()) @map("created_at")
+
+  @@index([email, purpose, createdAt])
+  @@index([requestIp, createdAt])
+  @@map("email_otps")
+}
+
+model UserDevice {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  deviceKey    String   @map("device_key")
+  deviceName   String?  @map("device_name")
+  platform     String   @default("android")
+  fcmToken     String?  @map("fcm_token")
+  isActive     Boolean  @default(true) @map("is_active")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceKey])
+  @@index([userId, isActive])
+  @@index([fcmToken])
+  @@map("user_devices")
+}
+
+model BlockedUser {
+  id        String   @id @default(uuid()) @db.Uuid
+  blockerId String   @map("blocker_id") @db.Uuid
+  blockedId String   @map("blocked_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  blocker User @relation("BlockerUsers", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked User @relation("BlockedTargetUsers", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+  @@index([blockedId])
+  @@map("blocked_users")
+}
+
+model UserReport {
+  id             String   @id @default(uuid()) @db.Uuid
+  reporterId     String   @map("reporter_id") @db.Uuid
+  reportedId     String   @map("reported_id") @db.Uuid
+  conversationId String?  @map("conversation_id") @db.Uuid
+  reason         String
+  details        String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  reporter User @relation("ReporterUsers", fields: [reporterId], references: [id], onDelete: Cascade)
+  reported User @relation("ReportedTargetUsers", fields: [reportedId], references: [id], onDelete: Cascade)
+
+  @@index([reportedId])
+  @@map("user_reports")
 }
 
 model Address {
@@ -430,14 +517,18 @@ model ChatMessage {
   conversationId String          @map("conversation_id") @db.Uuid
   senderId       String          @map("sender_id") @db.Uuid
   clientMsgId    String?         @map("client_msg_id")
+  replyToId      String?         @map("reply_to_id") @db.Uuid
   body           String
   messageType    ChatMessageType @default(TEXT) @map("message_type")
+  deliveredAt    DateTime?       @map("delivered_at")
   createdAt      DateTime        @default(now()) @map("created_at")
   editedAt       DateTime?       @map("edited_at")
   deletedAt      DateTime?       @map("deleted_at")
 
-  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender       User             @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  conversation ChatConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User              @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      ChatMessage?      @relation("ChatReplyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      ChatMessage[]     @relation("ChatReplyTo")
   reads        ChatMessageRead[]
   attachments  ChatAttachment[]
 

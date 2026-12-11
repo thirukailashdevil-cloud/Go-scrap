@@ -134,4 +134,52 @@ describe('NotificationsService (FCM)', () => {
       data: expect.objectContaining({ isRead: true }),
     });
   });
+
+  it('pushes to all active UserDevice tokens and clears only failing token', async () => {
+    const sendMock = jest
+      .fn()
+      .mockResolvedValueOnce('msg-ok')
+      .mockRejectedValueOnce({
+        code: 'messaging/registration-token-not-registered',
+        message: 'Requested entity was not found.',
+      });
+
+    const prisma: any = {
+      notification: {
+        create: jest.fn().mockResolvedValue({ id: 'notif-multi' }),
+      },
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          fcmToken: null,
+          isActive: true,
+          notificationsEnabled: true,
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      userDevice: {
+        findMany: jest.fn().mockResolvedValue([
+          { fcmToken: 'valid-token-1' },
+          { fcmToken: 'dead-token-2' },
+        ]),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const config: any = { get: jest.fn().mockReturnValue('') };
+    const service = new NotificationsService(prisma, config as ConfigService);
+    (service as any).firebaseApp = { messaging: () => ({ send: sendMock }) };
+
+    await service.notifyUser({
+      userId: 'user-multi',
+      type: NotificationType.CHAT_MESSAGE,
+      title: 'Customer A',
+      body: 'Hi there!',
+      data: { conversationId: 'conv-123' },
+    });
+
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(prisma.userDevice.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-multi', fcmToken: 'dead-token-2' },
+      data: { isActive: false, fcmToken: null },
+    });
+  });
 });

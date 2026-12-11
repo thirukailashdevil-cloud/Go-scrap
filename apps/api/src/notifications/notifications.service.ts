@@ -90,55 +90,95 @@ export class NotificationsService implements OnModuleInit {
       },
     });
 
-    if (this.firebaseApp) {
-      const target = await this.prisma.user.findUnique({
-        where: { id: params.userId },
-        select: { fcmToken: true, isActive: true },
+    if (!this.firebaseApp) {
+      return notification;
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id: params.userId },
+      select: {
+        fcmToken: true,
+        isActive: true,
+        notificationsEnabled: true,
+      },
+    });
+    if (!target?.isActive || target.notificationsEnabled === false) {
+      return notification;
+    }
+
+    const tokens = new Set<string>();
+    if ((this.prisma as any).userDevice?.findMany) {
+      const devices = await this.prisma.userDevice.findMany({
+        where: {
+          userId: params.userId,
+          isActive: true,
+          fcmToken: { not: null },
+        },
+        select: { fcmToken: true },
       });
-      if (target?.isActive && target.fcmToken) {
-        try {
-          await this.firebaseApp.messaging().send({
-            token: target.fcmToken,
+      for (const dev of devices) {
+        const t = dev.fcmToken?.trim();
+        if (t) tokens.add(t);
+      }
+    }
+    const legacyToken = target.fcmToken?.trim();
+    if (legacyToken) {
+      tokens.add(legacyToken);
+    }
+
+    for (const token of tokens) {
+      try {
+        await this.firebaseApp.messaging().send({
+          token,
+          notification: {
+            title: params.title,
+            body: params.body,
+          },
+          data: {
+            ...(params.data ?? {}),
+            type: params.type,
+            title: params.title,
+            body: params.body,
+          },
+          android: {
+            priority: 'high',
             notification: {
-              title: params.title,
-              body: params.body,
+              channelId: 'goscrap_updates',
             },
-            data: {
-              ...(params.data ?? {}),
-              type: params.type,
-              title: params.title,
-              body: params.body,
-            },
-            android: {
-              priority: 'high',
-              notification: {
-                channelId: 'goscrap_updates',
-              },
-            },
-          });
-        } catch (err: any) {
-          const code = err?.code || err?.errorInfo?.code || 'unknown';
-          const msg = String(err?.message ?? 'error');
-          this.logger.warn(
-            `FCM send failed for user ${params.userId} (code=${code}): ${msg}`,
+          },
+        });
+      } catch (err: any) {
+        const code = err?.code || err?.errorInfo?.code || 'unknown';
+        const msg = String(err?.message ?? 'error');
+        this.logger.warn(
+          `FCM send failed for user ${params.userId} (code=${code}): ${msg}`,
+        );
+        const isMalformedToken =
+          code === 'messaging/invalid-argument' &&
+          msg.toLowerCase().includes('registration token');
+        if (INVALID_TOKEN_CODES.has(code) || isMalformedToken) {
+          await this.clearInvalidToken(params.userId, token);
+          this.logger.log(
+            `Cleared invalid FCM token for user ${params.userId} (${code})`,
           );
-          const isMalformedToken =
-            code === 'messaging/invalid-argument' &&
-            msg.toLowerCase().includes('registration token');
-          if (INVALID_TOKEN_CODES.has(code) || isMalformedToken) {
-            await this.prisma.user.updateMany({
-              where: { id: params.userId, fcmToken: target.fcmToken },
-              data: { fcmToken: null },
-            });
-            this.logger.log(
-              `Cleared invalid FCM token for user ${params.userId} (${code})`,
-            );
-          }
         }
       }
     }
 
     return notification;
+  }
+
+  private async clearInvalidToken(userId: string, token: string) {
+    if ((this.prisma as any).userDevice?.updateMany) {
+      await this.prisma.userDevice.updateMany({
+        where: { userId, fcmToken: token },
+        data: { isActive: false, fcmToken: null },
+      });
+    }
+    await this.prisma.user.updateMany({
+      where: { id: userId, fcmToken: token },
+      data: { fcmToken: null },
+    });
   }
 
   listForUser(userId: string) {

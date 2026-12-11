@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Headers,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UploadedFile,
@@ -11,9 +14,16 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { AuthService } from '../auth/auth.service';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { CreateConversationDto, SendMessageDto } from './chat.dto';
+import {
+  CreateConversationDto,
+  CreateDirectConversationDto,
+  RegisterDeviceTokenDto,
+  SendMessageDto,
+  UnregisterDeviceTokenDto,
+} from './chat.dto';
 import { ChatService } from './chat.service';
 
 @ApiTags('chat')
@@ -21,7 +31,10 @@ import { ChatService } from './chat.service';
 @UseGuards(JwtAuthGuard)
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly authService: AuthService,
+  ) {}
 
   @Get('conversations')
   listConversations(@CurrentUser() user: AuthUser) {
@@ -36,16 +49,34 @@ export class ChatController {
     return this.chatService.createOrGetConversation(user.id, dto);
   }
 
+  @Post('conversations/direct')
+  createOrGetDirectConversation(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateDirectConversationDto,
+  ) {
+    return this.chatService.createOrGetDirectConversation(user.id, dto);
+  }
+
+  @Get('conversations/:id')
+  getConversation(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.chatService.getConversation(user.id, id);
+  }
+
   @Get('conversations/:id/messages')
   getMessages(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Query('limit') limit?: string,
+    @Query('before') before?: string,
   ) {
     return this.chatService.getMessages(
       user.id,
       id,
       limit ? Number(limit) : 50,
+      before,
     );
   }
 
@@ -56,15 +87,49 @@ export class ChatController {
   @Post('conversations/:id/messages')
   sendMessage(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: SendMessageDto,
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.chatService.sendMessage(user.id, id, dto, file);
   }
 
+  @Post('conversations/:id/delivered')
+  markDelivered(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.chatService.markConversationDelivered(user.id, id);
+  }
+
   @Post('conversations/:id/read')
-  markRead(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+  markRead(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     return this.chatService.markConversationRead(user.id, id);
+  }
+
+  @Post('device-tokens')
+  registerDeviceToken(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: RegisterDeviceTokenDto,
+  ) {
+    return this.authService.updateFcmToken(user.id, dto);
+  }
+
+  @Delete('device-tokens/current')
+  unregisterCurrentDeviceToken(
+    @CurrentUser() user: AuthUser,
+    @Query('deviceId') queryDeviceId?: string,
+    @Query('fcmToken') queryFcmToken?: string,
+    @Headers('x-device-id') headerDeviceId?: string,
+    @Body() body?: UnregisterDeviceTokenDto,
+  ) {
+    return this.authService.deactivateDevice(
+      user.id,
+      body?.deviceId ?? queryDeviceId ?? headerDeviceId,
+      body?.fcmToken ?? queryFcmToken,
+    );
   }
 }

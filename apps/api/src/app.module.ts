@@ -11,6 +11,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { PickupsModule } from './pickups/pickups.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { StorageModule } from './storage/storage.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { StorageModule } from './storage/storage.module';
     AuditModule,
     NotificationsModule,
     AuthModule,
+    UsersModule,
     AddressesModule,
     CatalogModule,
     ChatModule,

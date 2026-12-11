@@ -39,6 +39,11 @@ export class ChatGateway
         this.server.to(`conv:${conversationId}`).emit(event, payload);
       }
     });
+    this.chatService.registerUserBroadcaster((userId, event, payload) => {
+      if (this.server) {
+        this.server.to(`user:${userId}`).emit(event, payload);
+      }
+    });
   }
 
   async handleConnection(client: Socket) {
@@ -72,10 +77,22 @@ export class ChatGateway
         await client.join(`conv:${m.conversationId}`);
       }
 
-      await this.prisma.user.update({
+      const now = new Date();
+      const updatedUser = await this.prisma.user.update({
         where: { id: payload.sub },
-        data: { isOnline: true, lastSeenAt: new Date() },
+        data: { isOnline: true, lastSeenAt: now },
+        select: { showOnlineStatus: true, showLastSeen: true },
       });
+
+      if (updatedUser.showOnlineStatus) {
+        for (const m of memberships) {
+          client.to(`conv:${m.conversationId}`).emit('presence_update', {
+            userId: payload.sub,
+            isOnline: true,
+            lastSeenAt: updatedUser.showLastSeen ? now.toISOString() : null,
+          });
+        }
+      }
     } catch (err) {
       this.logger.warn(`Socket auth failed: ${err}`);
       client.disconnect(true);
@@ -84,13 +101,38 @@ export class ChatGateway
 
   async handleDisconnect(client: Socket) {
     const userId = client.data.userId as string | undefined;
-    if (userId) {
-      await this.prisma.user
-        .update({
-          where: { id: userId },
-          data: { isOnline: false, lastSeenAt: new Date() },
+    if (!userId) return;
+
+    const remainingSockets = this.server
+      ? await this.server.in(`user:${userId}`).fetchSockets()
+      : [];
+    if (remainingSockets.length > 0) {
+      return;
+    }
+
+    const now = new Date();
+    const updatedUser = await this.prisma.user
+      .update({
+        where: { id: userId },
+        data: { isOnline: false, lastSeenAt: now },
+        select: { showOnlineStatus: true, showLastSeen: true },
+      })
+      .catch(() => null);
+
+    if (updatedUser?.showOnlineStatus) {
+      const memberships = await this.prisma.chatParticipant
+        .findMany({
+          where: { userId },
+          select: { conversationId: true },
         })
-        .catch(() => undefined);
+        .catch(() => []);
+      for (const m of memberships) {
+        this.server.to(`conv:${m.conversationId}`).emit('presence_update', {
+          userId,
+          isOnline: false,
+          lastSeenAt: updatedUser.showLastSeen ? now.toISOString() : null,
+        });
+      }
     }
   }
 
@@ -110,7 +152,12 @@ export class ChatGateway
   async handleSendMessage(
     @ConnectedSocket() client: Socket,
     @MessageBody()
-    data: { conversationId: string; body: string; clientMsgId?: string },
+    data: {
+      conversationId: string;
+      body: string;
+      clientMsgId?: string;
+      replyToId?: string;
+    },
   ) {
     const userId = client.data.userId as string | undefined;
     if (!userId || !data?.conversationId || !data?.body) {
@@ -119,6 +166,7 @@ export class ChatGateway
     const dto: SendMessageDto = {
       body: data.body,
       clientMsgId: data.clientMsgId,
+      replyToId: data.replyToId,
     };
     const msg = await this.chatService.sendMessage(
       userId,
@@ -126,6 +174,35 @@ export class ChatGateway
       dto,
     );
     return { ok: true, message: msg };
+  }
+
+  @SubscribeMessage('typing')
+  async handleTyping(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; isTyping?: boolean },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId) return { ok: false };
+    await this.chatService.ensureParticipant(data.conversationId, userId);
+    client.to(`conv:${data.conversationId}`).emit('typing_update', {
+      conversationId: data.conversationId,
+      userId,
+      isTyping: data.isTyping !== false,
+    });
+    return { ok: true };
+  }
+
+  @SubscribeMessage('mark_delivered')
+  async handleMarkDelivered(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId) return { ok: false };
+    return this.chatService.markConversationDelivered(
+      userId,
+      data.conversationId,
+    );
   }
 
   @SubscribeMessage('mark_read')

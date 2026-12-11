@@ -1,40 +1,41 @@
 import {
+  BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { User, UserRole } from '@prisma/client';
+import { OtpPurpose, User, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'crypto';
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.interface';
+import { sanitizeSelfUser } from '../users/users.service';
 import {
   LoginDto,
+  LogoutDto,
   RefreshTokenDto,
   RegisterDto,
+  SendOtpDto,
+  UpdateFcmTokenDto,
   UpdateProfileDto,
+  VerifyOtpDto,
 } from './auth.dto';
+import { EmailService } from './email.service';
 
 function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
-}
-
-function sanitizeUser(user: User) {
-  return {
-    id: user.id,
-    email: user.email,
-    fullName: user.fullName,
-    phone: user.phone,
-    role: user.role,
-    avatarUrl: user.avatarUrl,
-    isActive: user.isActive,
-    isOnline: user.isOnline,
-    lastSeenAt: user.lastSeenAt,
-    createdAt: user.createdAt,
-  };
 }
 
 @Injectable()
@@ -43,8 +44,260 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
+    private readonly emailService: EmailService,
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
+
+  private hashOtp(email: string, purpose: OtpPurpose, otp: string): string {
+    const secret = this.config.get<string>(
+      'JWT_ACCESS_SECRET',
+      'dev-access-secret',
+    );
+    return createHmac('sha256', secret)
+      .update(`${email}:${purpose}:${otp}`)
+      .digest('hex');
+  }
+
+  private otpMatch(expectedHash: string, candidateHash: string): boolean {
+    const a = Buffer.from(expectedHash, 'hex');
+    const b = Buffer.from(candidateHash, 'hex');
+    if (a.length === 0 || a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  }
+
+  async sendOtp(dto: SendOtpDto, requestIp?: string) {
+    const email = dto.email.trim().toLowerCase();
+    const purpose = dto.purpose;
+    const ttlSeconds = Number(this.config.get<string>('OTP_TTL_SECONDS', '300'));
+    const cooldownSeconds = Number(
+      this.config.get<string>('OTP_RESEND_COOLDOWN_SECONDS', '60'),
+    );
+    const now = new Date();
+    const windowStart = new Date(now.getTime() - 15 * 60 * 1000);
+
+    // Email rate limit (max 5 per 15 min) & IP rate limit (max 15 per 15 min)
+    const [recentEmailCount, recentIpCount, latestOtp] = await Promise.all([
+      this.prisma.emailOtp.count({
+        where: { email, createdAt: { gte: windowStart } },
+      }),
+      requestIp
+        ? this.prisma.emailOtp.count({
+            where: { requestIp, createdAt: { gte: windowStart } },
+          })
+        : Promise.resolve(0),
+      this.prisma.emailOtp.findFirst({
+        where: { email, purpose },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    if (recentEmailCount >= 5) {
+      throw new HttpException(
+        'Too many OTP requests for this email. Please try again in 15 minutes.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (requestIp && recentIpCount >= 15) {
+      throw new HttpException(
+        'Too many OTP requests from this network. Please wait before trying again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    if (latestOtp && cooldownSeconds > 0) {
+      const elapsedSec = Math.floor(
+        (now.getTime() - latestOtp.createdAt.getTime()) / 1000,
+      );
+      if (elapsedSec < cooldownSeconds) {
+        const waitSec = cooldownSeconds - elapsedSec;
+        throw new HttpException(
+          `Please wait ${waitSec}s before requesting a new verification code.`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
+
+    let recipientName = dto.fullName?.trim();
+    if (purpose === OtpPurpose.REGISTER) {
+      const existing = await this.prisma.user.findUnique({ where: { email } });
+      if (existing) {
+        throw new ConflictException('Email is already registered');
+      }
+      if (!recipientName || recipientName.length < 2) {
+        throw new BadRequestException(
+          'Full name is required to register a GoScrap account',
+        );
+      }
+    } else {
+      const existing = await this.prisma.user.findUnique({ where: { email } });
+      if (!existing || !existing.isActive) {
+        throw new NotFoundException(
+          'No active GoScrap account found for this email. Please register first.',
+        );
+      }
+      recipientName = existing.fullName;
+    }
+
+    const plainOtp = String(randomInt(100000, 1000000));
+    const otpHash = this.hashOtp(email, purpose, plainOtp);
+    const pendingPasswordHash = dto.password
+      ? await bcrypt.hash(dto.password, 10)
+      : null;
+    const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+
+    await this.prisma.emailOtp.updateMany({
+      where: { email, purpose, usedAt: null },
+      data: { usedAt: now },
+    });
+
+    const record = await this.prisma.emailOtp.create({
+      data: {
+        email,
+        purpose,
+        otpHash,
+        pendingName: recipientName ?? null,
+        pendingPhone: dto.phone?.trim() || null,
+        pendingPasswordHash,
+        requestIp: requestIp || null,
+        expiresAt,
+      },
+    });
+
+    try {
+      await this.emailService.sendOtpEmail({
+        to: email,
+        otp: plainOtp,
+        purpose,
+        recipientName,
+        expiresMinutes: Math.max(1, Math.round(ttlSeconds / 60)),
+      });
+    } catch (err) {
+      await this.prisma.emailOtp
+        .delete({ where: { id: record.id } })
+        .catch(() => undefined);
+      throw err;
+    }
+
+    return {
+      ok: true,
+      message: `A 6-digit verification code has been sent to ${email}.`,
+      expiresInSeconds: ttlSeconds,
+      resendCooldownSeconds: cooldownSeconds,
+    };
+  }
+
+  async verifyOtp(dto: VerifyOtpDto) {
+    const email = dto.email.trim().toLowerCase();
+    const purpose = dto.purpose;
+    const now = new Date();
+
+    const record = await this.prisma.emailOtp.findFirst({
+      where: { email, purpose, usedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (!record) {
+      throw new BadRequestException(
+        'No active verification code found. Please request a new OTP.',
+      );
+    }
+    if (record.expiresAt.getTime() <= now.getTime()) {
+      throw new BadRequestException(
+        'Verification code has expired. Please request a new OTP.',
+      );
+    }
+    if (record.attempts >= record.maxAttempts) {
+      throw new HttpException(
+        'Maximum verification attempts exceeded. Please request a new OTP.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const candidateHash = this.hashOtp(email, purpose, dto.otp.trim());
+    if (!this.otpMatch(record.otpHash, candidateHash)) {
+      const updated = await this.prisma.emailOtp.update({
+        where: { id: record.id },
+        data: { attempts: { increment: 1 } },
+      });
+      const remaining = Math.max(0, updated.maxAttempts - updated.attempts);
+      if (remaining === 0) {
+        throw new UnauthorizedException(
+          'Too many incorrect attempts. Please request a new OTP.',
+        );
+      }
+      throw new UnauthorizedException(
+        `Incorrect verification code. ${remaining} attempt(s) remaining.`,
+      );
+    }
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.emailOtp.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+      if (claim.count !== 1) {
+        throw new BadRequestException(
+          'Verification code was already used or expired.',
+        );
+      }
+
+      if (purpose === OtpPurpose.REGISTER) {
+        const existing = await tx.user.findUnique({ where: { email } });
+        if (existing) {
+          throw new ConflictException('Email is already registered');
+        }
+        const resolvedName = (
+          dto.fullName?.trim() ||
+          record.pendingName?.trim() ||
+          ''
+        ).trim();
+        if (resolvedName.length < 2) {
+          throw new BadRequestException('Full name is required');
+        }
+        const passwordHash = dto.password
+          ? await bcrypt.hash(dto.password, 10)
+          : record.pendingPasswordHash;
+
+        return tx.user.create({
+          data: {
+            email,
+            fullName: resolvedName,
+            phone: dto.phone?.trim() || record.pendingPhone || null,
+            passwordHash,
+            role: UserRole.CUSTOMER,
+            isEmailVerified: true,
+            isOnline: true,
+            lastSeenAt: now,
+          },
+        });
+      }
+
+      const existing = await tx.user.findUnique({ where: { email } });
+      if (!existing || !existing.isActive) {
+        throw new UnauthorizedException('Account not found or inactive');
+      }
+      return tx.user.update({
+        where: { id: existing.id },
+        data: {
+          isEmailVerified: true,
+          isOnline: true,
+          lastSeenAt: now,
+        },
+      });
+    });
+
+    await this.upsertDeviceIfProvided(user.id, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName || dto.deviceInfo,
+      platform: dto.platform,
+      fcmToken: dto.fcmToken,
+    });
+
+    return this.issueTokens(user, dto.deviceInfo, dto.deviceId);
+  }
 
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
@@ -64,13 +317,19 @@ export class AuthService {
       },
     });
 
-    return this.issueTokens(user, dto.deviceInfo);
+    await this.upsertDeviceIfProvided(user.id, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName || dto.deviceInfo,
+      fcmToken: dto.fcmToken,
+    });
+
+    return this.issueTokens(user, dto.deviceInfo, dto.deviceId);
   }
 
   async login(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || !user.passwordHash) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -84,7 +343,13 @@ export class AuthService {
       data: { isOnline: true, lastSeenAt: new Date() },
     });
 
-    return this.issueTokens(updated, dto.deviceInfo);
+    await this.upsertDeviceIfProvided(updated.id, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName || dto.deviceInfo,
+      fcmToken: dto.fcmToken,
+    });
+
+    return this.issueTokens(updated, dto.deviceInfo, dto.deviceId);
   }
 
   async refresh(dto: RefreshTokenDto) {
@@ -107,27 +372,80 @@ export class AuthService {
       data: { revokedAt: new Date() },
     });
 
-    return this.issueTokens(stored.user, stored.deviceInfo ?? undefined);
+    return this.issueTokens(
+      stored.user,
+      stored.deviceInfo ?? undefined,
+      dto.deviceId ?? stored.deviceKey ?? undefined,
+    );
   }
 
-  async logout(userId: string, refreshToken?: string) {
-    if (refreshToken) {
+  async logout(userId: string, body?: LogoutDto) {
+    const now = new Date();
+    if (body?.refreshToken) {
       await this.prisma.refreshToken.updateMany({
-        where: { userId, tokenHash: hashToken(refreshToken), revokedAt: null },
-        data: { revokedAt: new Date() },
+        where: { userId, tokenHash: hashToken(body.refreshToken), revokedAt: null },
+        data: { revokedAt: now },
+      });
+    } else if (body?.deviceId) {
+      await this.prisma.refreshToken.updateMany({
+        where: { userId, deviceKey: body.deviceId.trim(), revokedAt: null },
+        data: { revokedAt: now },
       });
     } else {
       await this.prisma.refreshToken.updateMany({
         where: { userId, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: now },
       });
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { isOnline: false, lastSeenAt: new Date(), fcmToken: null },
+    if (body?.deviceId) {
+      await this.prisma.userDevice.updateMany({
+        where: { userId, deviceKey: body.deviceId.trim() },
+        data: { isActive: false, fcmToken: null },
+      });
+    } else if (body?.fcmToken) {
+      await this.prisma.userDevice.updateMany({
+        where: { userId, fcmToken: body.fcmToken.trim() },
+        data: { isActive: false, fcmToken: null },
+      });
+    } else {
+      await this.prisma.userDevice.updateMany({
+        where: { userId },
+        data: { isActive: false, fcmToken: null },
+      });
+    }
+
+    const activeDevices = await this.prisma.userDevice.count({
+      where: { userId, isActive: true },
     });
 
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(activeDevices === 0 ? { isOnline: false, fcmToken: null } : {}),
+        lastSeenAt: now,
+      },
+    });
+
+    return { ok: true };
+  }
+
+  async logoutAll(userId: string) {
+    const now = new Date();
+    await Promise.all([
+      this.prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      }),
+      this.prisma.userDevice.updateMany({
+        where: { userId },
+        data: { isActive: false, fcmToken: null },
+      }),
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { isOnline: false, lastSeenAt: now, fcmToken: null },
+      }),
+    ]);
     return { ok: true };
   }
 
@@ -135,7 +453,7 @@ export class AuthService {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    return sanitizeUser(user);
+    return sanitizeSelfUser(user);
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
@@ -146,7 +464,7 @@ export class AuthService {
         ...(dto.phone !== undefined ? { phone: dto.phone.trim() || null } : {}),
       },
     });
-    return sanitizeUser(user);
+    return sanitizeSelfUser(user);
   }
 
   async uploadAvatar(userId: string, file: Express.Multer.File) {
@@ -168,25 +486,127 @@ export class AuthService {
       await this.storage.deleteFile(existing.avatarKey);
     }
 
-    return sanitizeUser(updated);
+    return sanitizeSelfUser(updated);
   }
 
-  async updateFcmToken(userId: string, fcmToken: string) {
-    const cleaned = fcmToken.trim() || null;
+  async updateFcmToken(userId: string, dto: UpdateFcmTokenDto) {
+    const cleaned = dto.fcmToken.trim();
+    const deviceKey =
+      dto.deviceId?.trim() || (cleaned ? `token-${hashToken(cleaned).slice(0, 16)}` : '');
+
     if (cleaned) {
-      await this.prisma.user.updateMany({
-        where: { fcmToken: cleaned, id: { not: userId } },
-        data: { fcmToken: null },
+      // Remove this FCM token from any other account that previously owned this physical device
+      await Promise.all([
+        this.prisma.user.updateMany({
+          where: { fcmToken: cleaned, id: { not: userId } },
+          data: { fcmToken: null },
+        }),
+        this.prisma.userDevice.updateMany({
+          where: { fcmToken: cleaned, userId: { not: userId } },
+          data: { isActive: false, fcmToken: null },
+        }),
+      ]);
+    }
+
+    if (deviceKey) {
+      await this.prisma.userDevice.upsert({
+        where: { userId_deviceKey: { userId, deviceKey } },
+        update: {
+          fcmToken: cleaned || null,
+          deviceName: dto.deviceName?.trim() || undefined,
+          platform: dto.platform?.trim() || 'android',
+          isActive: Boolean(cleaned),
+          lastActiveAt: new Date(),
+        },
+        create: {
+          userId,
+          deviceKey,
+          deviceName: dto.deviceName?.trim() || null,
+          platform: dto.platform?.trim() || 'android',
+          fcmToken: cleaned || null,
+          isActive: Boolean(cleaned),
+        },
       });
     }
+
     await this.prisma.user.update({
       where: { id: userId },
-      data: { fcmToken: cleaned },
+      data: { fcmToken: cleaned || null },
     });
+
     return { ok: true };
   }
 
-  private async issueTokens(user: User, deviceInfo?: string) {
+  async deactivateDevice(userId: string, deviceId?: string, fcmToken?: string) {
+    const cleanedDevice = deviceId?.trim();
+    const cleanedToken = fcmToken?.trim();
+
+    if (cleanedDevice) {
+      await this.prisma.userDevice.updateMany({
+        where: { userId, deviceKey: cleanedDevice },
+        data: { isActive: false, fcmToken: null },
+      });
+    } else if (cleanedToken) {
+      await this.prisma.userDevice.updateMany({
+        where: { userId, fcmToken: cleanedToken },
+        data: { isActive: false, fcmToken: null },
+      });
+    }
+
+    if (cleanedToken) {
+      await this.prisma.user.updateMany({
+        where: { id: userId, fcmToken: cleanedToken },
+        data: { fcmToken: null },
+      });
+    }
+
+    return { ok: true };
+  }
+
+  private async upsertDeviceIfProvided(
+    userId: string,
+    params: {
+      deviceId?: string;
+      deviceName?: string;
+      platform?: string;
+      fcmToken?: string;
+    },
+  ) {
+    const token = params.fcmToken?.trim();
+    const deviceKey = params.deviceId?.trim();
+    if (!deviceKey && !token) return;
+
+    if (token) {
+      await this.updateFcmToken(userId, {
+        fcmToken: token,
+        deviceId: deviceKey,
+        deviceName: params.deviceName,
+        platform: params.platform,
+      });
+      return;
+    }
+
+    if (deviceKey) {
+      await this.prisma.userDevice.upsert({
+        where: { userId_deviceKey: { userId, deviceKey } },
+        update: {
+          deviceName: params.deviceName?.trim() || undefined,
+          platform: params.platform?.trim() || 'android',
+          isActive: true,
+          lastActiveAt: new Date(),
+        },
+        create: {
+          userId,
+          deviceKey,
+          deviceName: params.deviceName?.trim() || null,
+          platform: params.platform?.trim() || 'android',
+          isActive: true,
+        },
+      });
+    }
+  }
+
+  private async issueTokens(user: User, deviceInfo?: string, deviceId?: string) {
     const payload = {
       sub: user.id,
       email: user.email,
@@ -202,6 +622,7 @@ export class AuthService {
       data: {
         userId: user.id,
         tokenHash: hashToken(rawRefresh),
+        deviceKey: deviceId?.trim() || null,
         deviceInfo: deviceInfo ?? null,
         expiresAt,
       },
@@ -211,7 +632,7 @@ export class AuthService {
       accessToken,
       refreshToken: rawRefresh,
       expiresIn: this.config.get<string>('JWT_ACCESS_TTL', '15m'),
-      user: sanitizeUser(user),
+      user: sanitizeSelfUser(user),
     };
   }
 }
