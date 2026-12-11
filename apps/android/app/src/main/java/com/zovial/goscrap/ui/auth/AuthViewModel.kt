@@ -17,7 +17,7 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val infoMessage: String? = null,
-    val backendStatus: String = "Connecting to local NestJS API...",
+    val backendStatus: String = "Connecting to GoScrap API...",
 )
 
 class AuthViewModel(private val container: AppContainer) : ViewModel() {
@@ -32,6 +32,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun verifyBackend() {
+        _uiState.value = _uiState.value.copy(backendStatus = "Connecting to GoScrap API...")
         viewModelScope.launch {
             container.authRepository.checkHealth()
                 .onSuccess { msg ->

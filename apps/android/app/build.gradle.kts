@@ -17,8 +17,8 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "API_BASE_URL", "\"http://192.168.1.7:3000/api/v1/\"")
-        buildConfigField("String", "SOCKET_URL", "\"http://192.168.1.7:3000\"")
+        buildConfigField("String", "API_BASE_URL", "\"https://go-scrap.onrender.com/api/v1/\"")
+        buildConfigField("String", "SOCKET_URL", "\"https://go-scrap.onrender.com\"")
         buildConfigField("String", "POCKETBASE_BASE_URL", "\"https://zovial.in/hcgi/platform/\"")
         buildConfigField("String", "SUPPORT_EMAIL", "\"zovialprivatelimited@gmail.com\"")
         buildConfigField("String", "CONTACT_PHONE", "\"+917092629836\"")
@@ -33,8 +33,8 @@ android {
             // Keep Play Store installation untouched on the paired physical device.
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
-            val apiUrl = onlineApiUrl ?: "http://192.168.1.7:3000/api/v1/"
-            val socketUrl = onlineSocketUrl ?: "http://192.168.1.7:3000"
+            val apiUrl = onlineApiUrl ?: "https://go-scrap.onrender.com/api/v1/"
+            val socketUrl = onlineSocketUrl ?: "https://go-scrap.onrender.com"
             buildConfigField("String", "API_BASE_URL", "\"$apiUrl\"")
             buildConfigField("String", "SOCKET_URL", "\"$socketUrl\"")
         }
