@@ -28,14 +28,19 @@ async function bootstrap() {
     }),
   );
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle('GoScrap API')
-    .setDescription('GoScrap Local Development Stack — REST + Socket.IO Backend')
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document);
+  if (
+    config.get<string>('NODE_ENV') !== 'production' ||
+    config.get<string>('SWAGGER_ENABLED') === 'true'
+  ) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('GoScrap API')
+      .setDescription('GoScrap Local Development Stack — REST + Socket.IO Backend')
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   const host = config.get<string>('HOST', '0.0.0.0');
   const port = Number(config.get<string>('PORT', '3000'));

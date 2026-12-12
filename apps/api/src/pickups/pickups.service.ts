@@ -565,7 +565,26 @@ export class PickupsService {
     });
   }
 
-  async createComplaint(userId: string, dto: CreateComplaintDto) {
+  async createComplaint(userId: string, role: UserRole, dto: CreateComplaintDto) {
+    if (dto.pickupId) {
+      const pickup = await this.prisma.pickup.findUnique({
+        where: { id: dto.pickupId },
+        select: { id: true, customerId: true, assignedAgentId: true },
+      });
+      if (!pickup) {
+        throw new NotFoundException('Referenced pickup not found');
+      }
+      if (
+        role !== UserRole.ADMIN &&
+        pickup.customerId !== userId &&
+        pickup.assignedAgentId !== userId
+      ) {
+        throw new ForbiddenException(
+          'You can only link complaints to your own pickups',
+        );
+      }
+    }
+
     const ticketCode = `TKT-${Math.floor(100000 + Math.random() * 900000)}`;
     const complaint = await this.prisma.complaint.create({
       data: {

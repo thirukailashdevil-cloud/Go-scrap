@@ -76,6 +76,22 @@ export class AdminService {
     });
   }
 
+  private async generateNextGoScrapId(): Promise<string> {
+    const existing = await this.prisma.user.findMany({
+      where: { goScrapId: { startsWith: 'GS-' } },
+      select: { goScrapId: true },
+    });
+    let maxNum = 100000;
+    for (const row of existing) {
+      const match = /^GS-(\d+)$/.exec(row.goScrapId ?? '');
+      if (match) {
+        const n = Number(match[1]);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    return `GS-${maxNum + 1}`;
+  }
+
   async createStaffUser(adminId: string, dto: CreateStaffUserDto) {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -83,6 +99,7 @@ export class AdminService {
       throw new ConflictException('Email is already registered');
     }
     const passwordHash = await bcrypt.hash(dto.password, 10);
+    const goScrapId = await this.generateNextGoScrapId();
     const created = await this.prisma.user.create({
       data: {
         email,
@@ -90,9 +107,12 @@ export class AdminService {
         fullName: dto.fullName.trim(),
         phone: dto.phone?.trim() || null,
         role: dto.role,
+        goScrapId,
+        isEmailVerified: true,
       },
       select: {
         id: true,
+        goScrapId: true,
         email: true,
         fullName: true,
         phone: true,

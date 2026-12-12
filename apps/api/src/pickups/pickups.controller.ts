@@ -151,7 +151,7 @@ export class PickupsController {
     @CurrentUser() user: AuthUser,
     @Body() dto: CreateComplaintDto,
   ) {
-    return this.pickupsService.createComplaint(user.id, dto);
+    return this.pickupsService.createComplaint(user.id, user.role, dto);
   }
 
   @Get('complaints/my')
