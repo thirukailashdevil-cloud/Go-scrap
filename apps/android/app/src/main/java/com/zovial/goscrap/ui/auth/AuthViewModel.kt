@@ -291,6 +291,10 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun clearError() {
+        _uiState.value = _uiState.value.copy(error = null)
+    }
+
     fun clearMessages() {
         _uiState.value = _uiState.value.copy(error = null, infoMessage = null)
     }

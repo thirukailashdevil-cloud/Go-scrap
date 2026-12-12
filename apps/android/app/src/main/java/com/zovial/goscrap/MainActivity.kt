@@ -194,6 +194,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                LaunchedEffect(currentRoute) {
+                    if (currentRoute in setOf(Routes.LOGIN, Routes.REGISTER, Routes.ADMIN_AUTH)) {
+                        authViewModel.clearError()
+                    }
+                }
+
                 val homeForRole: (UserRole) -> String = { role ->
                     when (role) {
                         UserRole.CUSTOMER -> Routes.HOME
