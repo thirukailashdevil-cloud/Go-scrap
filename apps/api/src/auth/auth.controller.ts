@@ -48,6 +48,11 @@ export class AuthController {
     return this.authService.sendOtp(dto, this.extractClientIp(req));
   }
 
+  @Post('resend-otp')
+  resendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
+    return this.authService.sendOtp(dto, this.extractClientIp(req));
+  }
+
   @Post('verify-otp')
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto);

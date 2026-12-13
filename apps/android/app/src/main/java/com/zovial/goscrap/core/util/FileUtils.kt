@@ -32,7 +32,13 @@ object PbHelpers {
                             if (joined.isNotBlank()) return joined
                         }
                         is JsonPrimitive -> {
-                            if (msgEl.content.isNotBlank()) return msgEl.content
+                            if (msgEl.content.isNotBlank()) {
+                                val msg = msgEl.content
+                                if (error.code() == 404 && msg.startsWith("Cannot ")) {
+                                    return "Server route missing (${error.code()}: $msg). Please redeploy the backend service."
+                                }
+                                return msg
+                            }
                         }
                         else -> Unit
                     }

@@ -156,4 +156,43 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
     expect(out.accessToken).toBe('jwt-token');
     expect(out.user.role).toBe(UserRole.ADMIN);
   });
+
+  it('sendOtp() rejects invalid mobile numbers on REGISTER and AuthController.resendOtp delegates cleanly', async () => {
+    const prisma: any = {
+      emailOtp: {
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
+      agentRegistrationRequest: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const emailService = {
+      sendOtpEmail: jest.fn(),
+    } as unknown as EmailService;
+
+    const service = new AuthService(
+      prisma,
+      mockJwt,
+      mockConfig,
+      emailService,
+      mockStorage,
+    );
+
+    await expect(
+      service.sendOtp({
+        email: 'badphone@goscrap.in',
+        purpose: OtpPurpose.REGISTER,
+        fullName: 'Bad Phone User',
+        phone: '123',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    expect(emailService.sendOtpEmail).not.toHaveBeenCalled();
+
+    const { AuthController } = await import('./auth.controller');
+    const mockAuthService = { sendOtp: jest.fn().mockResolvedValue({ ok: true }) };
+    const controller = new AuthController(mockAuthService as any);
+    const dto = { email: 'cust@goscrap.in', purpose: OtpPurpose.REGISTER, fullName: 'Cust' };
+    await controller.resendOtp(dto, { headers: {}, ip: '127.0.0.1' } as any);
+    expect(mockAuthService.sendOtp).toHaveBeenCalledWith(dto, '127.0.0.1');
+  });
 });

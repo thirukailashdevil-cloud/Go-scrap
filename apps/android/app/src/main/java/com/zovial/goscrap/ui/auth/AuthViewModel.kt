@@ -84,7 +84,12 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.sendOtp(email = cleaned, purpose = "LOGIN")
+            val isResend = _uiState.value.otpSentForLogin && _uiState.value.pendingEmail.equals(cleaned, ignoreCase = true)
+            container.authRepository.sendOtp(
+                email = cleaned,
+                purpose = "LOGIN",
+                useResendEndpoint = isResend,
+            )
                 .onSuccess { res ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -191,6 +196,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     agentRequestSubmitted = null,
                 )
                 val otpPurpose = if (role == "PICKUP_AGENT") "AGENT_REGISTER" else "REGISTER"
+                val isResend = _uiState.value.otpSentForRegister && _uiState.value.pendingEmail.equals(cleanedEmail, ignoreCase = true)
                 container.authRepository.sendOtp(
                     email = cleanedEmail,
                     purpose = otpPurpose,
@@ -198,6 +204,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     phone = cleanedPhone,
                     password = password,
                     confirmPassword = confirmPassword,
+                    useResendEndpoint = isResend,
                 ).onSuccess { res ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,

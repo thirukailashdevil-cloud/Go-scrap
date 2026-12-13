@@ -14,6 +14,9 @@ interface GoScrapApi {
     @POST("auth/send-otp")
     suspend fun sendOtp(@Body body: SendOtpRequestDto): SendOtpResponseDto
 
+    @POST("auth/resend-otp")
+    suspend fun resendOtp(@Body body: SendOtpRequestDto): SendOtpResponseDto
+
     @POST("auth/verify-otp")
     suspend fun verifyOtp(@Body body: VerifyOtpRequestDto): OtpVerifyResponseDto
 

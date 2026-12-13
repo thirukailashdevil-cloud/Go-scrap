@@ -45,17 +45,17 @@ class AuthRepository(
         phone: String? = null,
         password: String? = null,
         confirmPassword: String? = null,
+        useResendEndpoint: Boolean = false,
     ): Result<SendOtpResponseDto> = runCatching {
-        api.sendOtp(
-            SendOtpRequestDto(
-                email = email.trim(),
-                purpose = purpose,
-                fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
-                phone = phone?.trim()?.takeIf { it.isNotBlank() },
-                password = password?.takeIf { it.isNotBlank() },
-                confirmPassword = confirmPassword?.takeIf { it.isNotBlank() },
-            ),
+        val body = SendOtpRequestDto(
+            email = email.trim(),
+            purpose = purpose,
+            fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
+            phone = phone?.trim()?.takeIf { it.isNotBlank() },
+            password = password?.takeIf { it.isNotBlank() },
+            confirmPassword = confirmPassword?.takeIf { it.isNotBlank() },
         )
+        if (useResendEndpoint) api.resendOtp(body) else api.sendOtp(body)
     }
 
     suspend fun verifyOtp(

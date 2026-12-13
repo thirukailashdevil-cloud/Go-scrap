@@ -128,6 +128,7 @@ export class EmailService {
       `Your 6-digit GoScrap verification code to ${actionLabel} is: ${params.otp}`,
       '',
       `This code expires in ${params.expiresMinutes} minutes and can only be used once.`,
+      'Never share this verification code with anyone.',
       'If you did not request this code, please ignore this email.',
     ].join('\n');
 

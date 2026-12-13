@@ -156,6 +156,13 @@ export class AuthService {
         );
       }
       if (
+        dto.phone !== undefined &&
+        dto.phone.trim().length > 0 &&
+        dto.phone.replace(/\D/g, '').length < 7
+      ) {
+        throw new BadRequestException('Enter a valid mobile number');
+      }
+      if (
         purpose === OtpPurpose.AGENT_REGISTER &&
         (!dto.password || dto.password.length < 6)
       ) {
