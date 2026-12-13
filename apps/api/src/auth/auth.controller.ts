@@ -15,6 +15,7 @@ import type { Request } from 'express';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
+  AdminLoginDto,
   LoginDto,
   LogoutDto,
   RefreshTokenDto,
@@ -31,16 +32,20 @@ import { AuthService } from './auth.service';
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  @Post('send-otp')
-  sendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
+  private extractClientIp(req: Request): string | undefined {
     const forwarded = req.headers['x-forwarded-for'];
-    const clientIp =
+    return (
       (Array.isArray(forwarded) ? forwarded[0] : forwarded)
         ?.split(',')[0]
         ?.trim() ||
       req.ip ||
-      req.socket?.remoteAddress;
-    return this.authService.sendOtp(dto, clientIp);
+      req.socket?.remoteAddress
+    );
+  }
+
+  @Post('send-otp')
+  sendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
+    return this.authService.sendOtp(dto, this.extractClientIp(req));
   }
 
   @Post('verify-otp')
@@ -49,8 +54,8 @@ export class AuthController {
   }
 
   @Post('register')
-  register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto);
+  register(@Body() dto: RegisterDto, @Req() req: Request) {
+    return this.authService.register(dto, this.extractClientIp(req));
   }
 
   @Post('login')
@@ -59,7 +64,7 @@ export class AuthController {
   }
 
   @Post('admin/login')
-  adminLogin(@Body() dto: LoginDto) {
+  adminLogin(@Body() dto: AdminLoginDto) {
     return this.authService.adminLogin(dto);
   }
 

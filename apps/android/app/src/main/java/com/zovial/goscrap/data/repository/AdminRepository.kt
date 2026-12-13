@@ -10,4 +10,14 @@ class AdminRepository(private val api: GoScrapApi) {
     suspend fun updateUserStatus(id: String, isActive: Boolean): Result<UserDto> =
         runCatching { api.adminUpdateUserStatus(id, UpdateUserStatusRequestDto(isActive)) }
     suspend fun listAuditLogs(limit: Int = 50): Result<List<AuditLogDto>> = runCatching { api.adminAuditLogs(limit) }
+    suspend fun listAgentRequests(status: String? = null): Result<List<AgentRegistrationRequestDto>> =
+        runCatching { api.adminAgentRequests(status) }
+    suspend fun getAgentRequest(id: String): Result<AgentRegistrationRequestDto> =
+        runCatching { api.adminAgentRequestDetail(id) }
+    suspend fun approveAgentRequest(id: String): Result<ApproveAgentResponseDto> =
+        runCatching { api.adminApproveAgentRequest(id) }
+    suspend fun rejectAgentRequest(id: String, reason: String): Result<AgentRegistrationRequestDto> =
+        runCatching { api.adminRejectAgentRequest(id, RejectAgentRequestDto(reason)) }
+    suspend fun listNotifications(): Result<List<NotificationDto>> =
+        runCatching { api.adminNotifications() }
 }

@@ -188,12 +188,12 @@ describe('AuthService (Email OTP & Session Security)', () => {
     ).rejects.toThrow(UnauthorizedException);
 
     // Correct OTP succeeds and returns sanitized user with GoScrap ID
-    const verifyRes = await service.verifyOtp({
+    const verifyRes = (await service.verifyOtp({
       email: 'custA@example.com',
       otp: sentPlainOtp,
       purpose: OtpPurpose.REGISTER,
       deviceId: 'device-1',
-    });
+    })) as any;
     expect(verifyRes.accessToken).toBe('jwt-access-token');
     expect(verifyRes.user.goScrapId).toBe('GS-100001');
     expect(verifyRes.user.isEmailVerified).toBe(true);

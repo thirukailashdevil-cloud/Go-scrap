@@ -13,6 +13,7 @@ data class HealthResponseDto(
 data class UserDto(
     val id: String = "",
     val goScrapId: String = "",
+    val username: String? = null,
     val email: String = "",
     val fullName: String = "",
     val phone: String? = null,
@@ -52,6 +53,19 @@ data class SendOtpRequestDto(
     val fullName: String? = null,
     val phone: String? = null,
     val password: String? = null,
+    val confirmPassword: String? = null,
+)
+
+@Serializable
+data class OtpVerifyResponseDto(
+    val ok: Boolean = true,
+    val requiresApproval: Boolean = false,
+    val email: String = "",
+    val verificationToken: String? = null,
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresIn: String = "",
+    val user: UserDto = UserDto(),
 )
 
 @Serializable
@@ -70,6 +84,7 @@ data class VerifyOtpRequestDto(
     val fullName: String? = null,
     val phone: String? = null,
     val password: String? = null,
+    val confirmPassword: String? = null,
     val deviceId: String? = null,
     val deviceName: String? = null,
     val platform: String = "android",
@@ -97,6 +112,87 @@ data class LoginRequestDto(
     val deviceId: String? = null,
     val deviceName: String? = null,
     val fcmToken: String? = null,
+)
+
+@Serializable
+data class AdminLoginRequestDto(
+    val username: String? = null,
+    val email: String? = null,
+    val password: String,
+    val deviceInfo: String? = "Android",
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val fcmToken: String? = null,
+)
+
+@Serializable
+data class CreateAgentRequestDto(
+    val fullName: String,
+    val email: String,
+    val phone: String,
+    val password: String,
+    val confirmPassword: String? = null,
+    val applicationDetails: String? = null,
+    val verificationToken: String? = null,
+    val otp: String? = null,
+)
+
+@Serializable
+data class AgentReviewedByDto(
+    val id: String = "",
+    val fullName: String = "",
+    val username: String? = null,
+)
+
+@Serializable
+data class AgentCreatedUserSummaryDto(
+    val id: String = "",
+    val goScrapId: String = "",
+    val email: String = "",
+    val role: String = "PICKUP_AGENT",
+    val isActive: Boolean = true,
+)
+
+@Serializable
+data class AgentRegistrationRequestDto(
+    val id: String = "",
+    val fullName: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val applicationDetails: String? = null,
+    val status: String = "PENDING",
+    val emailVerified: Boolean = false,
+    val submittedAt: String = "",
+    val reviewedAt: String? = null,
+    val reviewedById: String? = null,
+    val reviewedBy: AgentReviewedByDto? = null,
+    val rejectionReason: String? = null,
+    val createdUserId: String? = null,
+    val createdUser: AgentCreatedUserSummaryDto? = null,
+)
+
+@Serializable
+data class AgentRegistrationStatusDto(
+    val exists: Boolean = false,
+    val id: String? = null,
+    val status: String = "NONE",
+    val emailVerified: Boolean = false,
+    val submittedAt: String? = null,
+    val reviewedAt: String? = null,
+    val rejectionReason: String? = null,
+    val goScrapId: String? = null,
+    val message: String = "",
+)
+
+@Serializable
+data class ApproveAgentResponseDto(
+    val request: AgentRegistrationRequestDto = AgentRegistrationRequestDto(),
+    val agentUser: UserDto = UserDto(),
+)
+
+@Serializable
+data class RejectAgentRequestDto(
+    val rejectionReason: String,
 )
 
 @Serializable
@@ -521,6 +617,7 @@ data class AdminDashboardDto(
     val activePickups: Int = 0,
     val completedPickups: Int = 0,
     val openComplaints: Int = 0,
+    val pendingAgentRequests: Int = 0,
     val totalVerifiedWeightKg: Double = 0.0,
     val totalAssessedValueInr: Double = 0.0,
 )

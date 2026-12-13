@@ -96,6 +96,10 @@ export class ChatService {
     }
   }
 
+  emitToUser(userId: string, event: string, payload: unknown) {
+    this.broadcastUser(userId, event, payload);
+  }
+
   async ensureParticipant(conversationId: string, userId: string) {
     const participant = await this.prisma.chatParticipant.findUnique({
       where: { conversationId_userId: { conversationId, userId } },

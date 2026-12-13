@@ -6,6 +6,8 @@ import com.zovial.goscrap.core.di.AppContainer
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.UserSession
+import com.zovial.goscrap.data.remote.dto.AgentRegistrationRequestDto
+import com.zovial.goscrap.data.remote.dto.AgentRegistrationStatusDto
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,9 +24,12 @@ data class AuthUiState(
     val backendStatus: String = "Connecting to GoScrap API...",
     val otpSentForLogin: Boolean = false,
     val otpSentForRegister: Boolean = false,
+    val registrationRole: String = "CUSTOMER",
     val pendingEmail: String = "",
     val otpResendSecondsLeft: Int = 0,
     val prefillEmail: String = "",
+    val agentRequestSubmitted: AgentRegistrationRequestDto? = null,
+    val agentStatusResult: AgentRegistrationStatusDto? = null,
 )
 
 class AuthViewModel(private val container: AppContainer) : ViewModel() {
@@ -140,29 +145,59 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    fun setRegistrationRole(role: String) {
+        if (_uiState.value.registrationRole == role) return
+        cooldownJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            registrationRole = role,
+            otpSentForRegister = false,
+            pendingEmail = "",
+            otpResendSecondsLeft = 0,
+            agentRequestSubmitted = null,
+            agentStatusResult = null,
+            error = null,
+            infoMessage = null,
+        )
+    }
+
     fun sendRegisterOtp(
+        role: String,
         name: String,
         email: String,
         phone: String,
         password: String,
+        confirmPassword: String,
     ) {
         val cleanedName = name.trim()
         val cleanedEmail = email.trim()
+        val cleanedPhone = phone.trim()
+        val phoneDigits = cleanedPhone.filter { it.isDigit() }
         when {
             cleanedName.length < 2 ->
                 _uiState.value = _uiState.value.copy(error = "Full name must be at least 2 characters.")
             cleanedEmail.isBlank() || !cleanedEmail.contains("@") ->
                 _uiState.value = _uiState.value.copy(error = "Enter a valid email address.")
-            password.isNotBlank() && password.length < 6 ->
-                _uiState.value = _uiState.value.copy(error = "Optional password must be at least 6 characters.")
+            phoneDigits.length < 10 ->
+                _uiState.value = _uiState.value.copy(error = "Enter a valid 10-digit mobile number.")
+            password.length < 6 ->
+                _uiState.value = _uiState.value.copy(error = "Password must be at least 6 characters.")
+            password != confirmPassword ->
+                _uiState.value = _uiState.value.copy(error = "Password and Confirm Password do not match.")
             else -> viewModelScope.launch {
-                _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
+                _uiState.value = _uiState.value.copy(
+                    isLoading = true,
+                    error = null,
+                    infoMessage = null,
+                    agentRequestSubmitted = null,
+                )
+                val otpPurpose = if (role == "PICKUP_AGENT") "AGENT_REGISTER" else "REGISTER"
                 container.authRepository.sendOtp(
                     email = cleanedEmail,
-                    purpose = "REGISTER",
+                    purpose = otpPurpose,
                     fullName = cleanedName,
-                    phone = phone.trim().ifBlank { null },
-                    password = password.ifBlank { null },
+                    phone = cleanedPhone,
+                    password = password,
+                    confirmPassword = confirmPassword,
                 ).onSuccess { res ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
@@ -182,12 +217,15 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun verifyRegisterOtp(
+        role: String,
         name: String,
         email: String,
         phone: String,
         password: String,
+        confirmPassword: String,
+        applicationDetails: String,
         otp: String,
-        onSuccess: (UserRole) -> Unit,
+        onCustomerSuccess: (UserRole) -> Unit,
     ) {
         val cleanedOtp = otp.trim()
         if (cleanedOtp.length != 6 || cleanedOtp.any { !it.isDigit() }) {
@@ -196,29 +234,95 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.verifyOtp(
-                email = email.trim(),
-                otp = cleanedOtp,
-                purpose = "REGISTER",
-                fullName = name.trim(),
-                phone = phone.trim().ifBlank { null },
-                password = password.ifBlank { null },
-            ).onSuccess { user ->
-                cooldownJob?.cancel()
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    otpSentForRegister = false,
-                    pendingEmail = "",
-                    otpResendSecondsLeft = 0,
-                )
-                onSuccess(UserRole.fromApi(user.role))
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = PbHelpers.parseErrorMessage(err, "Registration verification failed"),
-                )
+            if (role == "PICKUP_AGENT") {
+                container.authRepository.verifyAgentAndSubmitRequest(
+                    fullName = name.trim(),
+                    email = email.trim(),
+                    phone = phone.trim(),
+                    password = password,
+                    confirmPassword = confirmPassword,
+                    applicationDetails = applicationDetails,
+                    otp = cleanedOtp,
+                ).onSuccess { req ->
+                    cooldownJob?.cancel()
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        otpSentForRegister = false,
+                        pendingEmail = "",
+                        otpResendSecondsLeft = 0,
+                        agentRequestSubmitted = req,
+                        infoMessage = "Application submitted (${req.status}). Your Agent registration is awaiting Admin approval.",
+                    )
+                }.onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Agent application submission failed"),
+                    )
+                }
+            } else {
+                container.authRepository.verifyOtp(
+                    email = email.trim(),
+                    otp = cleanedOtp,
+                    purpose = "REGISTER",
+                    fullName = name.trim(),
+                    phone = phone.trim(),
+                    password = password,
+                    confirmPassword = confirmPassword,
+                ).onSuccess { user ->
+                    cooldownJob?.cancel()
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        otpSentForRegister = false,
+                        pendingEmail = "",
+                        otpResendSecondsLeft = 0,
+                    )
+                    onCustomerSuccess(UserRole.fromApi(user.role))
+                }.onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Registration verification failed"),
+                    )
+                }
             }
         }
+    }
+
+    fun checkAgentStatus(email: String) {
+        val cleaned = email.trim()
+        if (cleaned.isBlank() || !cleaned.contains("@")) {
+            _uiState.value = _uiState.value.copy(error = "Enter your registered application email.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null)
+            container.authRepository.checkAgentRegistrationStatus(cleaned)
+                .onSuccess { status ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        agentStatusResult = status,
+                        infoMessage = status.message,
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Could not fetch application status"),
+                    )
+                }
+        }
+    }
+
+    fun resetRegisterState() {
+        cooldownJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            otpSentForRegister = false,
+            pendingEmail = "",
+            otpResendSecondsLeft = 0,
+            agentRequestSubmitted = null,
+            agentStatusResult = null,
+            error = null,
+            infoMessage = null,
+        )
     }
 
     fun changeRegisterEmail() {
@@ -253,14 +357,14 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun adminLogin(email: String, password: String, onSuccess: (UserRole) -> Unit) {
-        if (email.isBlank() || password.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = "Enter administrator email and password.")
+    fun adminLogin(usernameOrEmail: String, password: String, onSuccess: (UserRole) -> Unit) {
+        if (usernameOrEmail.isBlank() || password.isBlank()) {
+            _uiState.value = _uiState.value.copy(error = "Enter administrator username and password.")
             return
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.adminLogin(email, password)
+            container.authRepository.adminLogin(usernameOrEmail, password)
                 .onSuccess { user ->
                     _uiState.value = _uiState.value.copy(isLoading = false, prefillEmail = "")
                     onSuccess(UserRole.fromApi(user.role))

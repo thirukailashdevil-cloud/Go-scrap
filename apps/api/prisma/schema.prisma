@@ -44,6 +44,7 @@ enum NotificationType {
   PICKUP_COMPLETED
   CHAT_MESSAGE
   COMPLAINT_UPDATED
+  AGENT_REGISTRATION_REQUEST
   SYSTEM
 }
 
@@ -63,11 +64,19 @@ enum ChatMessageType {
 enum OtpPurpose {
   REGISTER
   LOGIN
+  AGENT_REGISTER
+}
+
+enum AgentRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 model User {
   id                   String    @id @default(uuid()) @db.Uuid
   goScrapId            String    @unique @default(dbgenerated("('GS-' || nextval('goscrap_user_id_seq')::text)")) @map("go_scrap_id")
+  username             String?   @unique
   email                String    @unique
   passwordHash         String?   @map("password_hash")
   fullName             String    @map("full_name")
@@ -108,6 +117,8 @@ model User {
   chatParticipants      ChatParticipant[]
   chatMessagesSent      ChatMessage[]
   chatMessageReads      ChatMessageRead[]
+  reviewedAgentRequests AgentRegistrationRequest[] @relation("AdminReviewedAgentRequests")
+  approvedAgentRequest  AgentRegistrationRequest?  @relation("ApprovedAgentUser")
 
   @@map("users")
 }
@@ -564,4 +575,29 @@ model ChatAttachment {
 
   @@index([messageId])
   @@map("chat_attachments")
+}
+
+model AgentRegistrationRequest {
+  id                 String             @id @default(uuid()) @db.Uuid
+  fullName           String             @map("full_name")
+  email              String
+  phone              String
+  passwordHash       String?            @map("password_hash")
+  applicationDetails String?            @map("application_details")
+  status             AgentRequestStatus @default(PENDING)
+  emailVerified      Boolean            @default(false) @map("email_verified")
+  submittedAt        DateTime           @default(now()) @map("submitted_at")
+  reviewedAt         DateTime?          @map("reviewed_at")
+  reviewedById       String?            @map("reviewed_by_id") @db.Uuid
+  rejectionReason    String?            @map("rejection_reason")
+  createdUserId      String?            @unique @map("created_user_id") @db.Uuid
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  reviewedBy  User? @relation("AdminReviewedAgentRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdUser User? @relation("ApprovedAgentUser", fields: [createdUserId], references: [id], onDelete: SetNull)
+
+  @@index([status, submittedAt])
+  @@index([email, status])
+  @@map("agent_registration_requests")
 }

@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { PickupStatus, UserRole } from '@prisma/client';
+import { AgentRequestStatus, PickupStatus, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -20,6 +20,7 @@ export class AdminService {
       activePickups,
       completedPickups,
       openComplaints,
+      pendingAgentRequests,
       verifiedAgg,
     ] = await Promise.all([
       this.prisma.user.count({ where: { role: UserRole.CUSTOMER } }),
@@ -39,6 +40,9 @@ export class AdminService {
       }),
       this.prisma.pickup.count({ where: { status: PickupStatus.COMPLETED } }),
       this.prisma.complaint.count({ where: { status: { in: ['OPEN', 'IN_REVIEW'] } } }),
+      this.prisma.agentRegistrationRequest.count({
+        where: { status: AgentRequestStatus.PENDING },
+      }),
       this.prisma.pickup.aggregate({
         where: { status: PickupStatus.COMPLETED },
         _sum: { verifiedTotalWeightKg: true, finalAssessedValueInr: true },
@@ -52,6 +56,7 @@ export class AdminService {
       activePickups,
       completedPickups,
       openComplaints,
+      pendingAgentRequests,
       totalVerifiedWeightKg: verifiedAgg._sum.verifiedTotalWeightKg ?? 0,
       totalAssessedValueInr: verifiedAgg._sum.finalAssessedValueInr ?? 0,
     };

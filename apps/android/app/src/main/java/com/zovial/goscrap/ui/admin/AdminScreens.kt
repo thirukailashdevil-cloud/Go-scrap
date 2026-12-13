@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zovial.goscrap.core.theme.GoScrapColors
+import com.zovial.goscrap.data.remote.dto.AgentRegistrationRequestDto
 import com.zovial.goscrap.data.remote.dto.ComplaintDto
 import com.zovial.goscrap.data.remote.dto.MaterialDto
 import com.zovial.goscrap.data.remote.dto.PickupDto
@@ -72,6 +73,40 @@ fun AdminDashboardScreen(
         }
 
         item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                    1.dp,
+                    if (uiState.dashboard.pendingAgentRequests > 0) GoScrapColors.WarningAmber else MaterialTheme.colorScheme.outline,
+                ),
+                onClick = onGoManage,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Agent Registration Requests", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${uiState.dashboard.pendingAgentRequests} pending approval(s)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    StatusPill(
+                        label = "${uiState.dashboard.pendingAgentRequests} PENDING",
+                        color = if (uiState.dashboard.pendingAgentRequests > 0) GoScrapColors.WarningAmber else GoScrapColors.EcoGreen,
+                    )
+                }
+            }
+        }
+
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = onGoPickups,
@@ -81,7 +116,7 @@ fun AdminDashboardScreen(
                     Text("Assign Pickups", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(onClick = onGoManage, modifier = Modifier.weight(1f)) {
-                    Text("Manage Ops")
+                    Text("Agent Requests")
                 }
             }
         }
@@ -198,12 +233,15 @@ fun AdminPickupsScreen(
 fun AdminManageScreen(
     uiState: AdminUiState,
     onRefresh: () -> Unit,
+    onSelectAgentRequest: (AgentRegistrationRequestDto?) -> Unit,
+    onApproveAgentRequest: (requestId: String) -> Unit,
+    onRejectAgentRequest: (requestId: String, reason: String) -> Unit,
     onCreateAgent: (name: String, email: String, phone: String, password: String) -> Unit,
     onToggleUserStatus: (userId: String, isActive: Boolean) -> Unit,
     onUpdateMaterialRate: (MaterialDto, Double) -> Unit,
     onResolveComplaint: (id: String, resolution: String) -> Unit,
 ) {
-    var tab by remember { mutableIntStateOf(0) } // 0=Agents, 1=Rates, 2=Complaints, 3=Audit
+    var tab by remember { mutableIntStateOf(0) } // 0=Requests, 1=Users, 2=Rates, 3=Tickets, 4=Audit
     var agentName by remember { mutableStateOf("") }
     var agentEmail by remember { mutableStateOf("") }
     var agentPhone by remember { mutableStateOf("") }
@@ -214,6 +252,85 @@ fun AdminManageScreen(
 
     var resolvingComplaint by remember { mutableStateOf<ComplaintDto?>(null) }
     var resolutionInput by remember { mutableStateOf("") }
+
+    var rejectTarget by remember { mutableStateOf<AgentRegistrationRequestDto?>(null) }
+    var rejectionReasonInput by remember { mutableStateOf("") }
+
+    LaunchedEffect(uiState.selectedAgentRequest?.id) {
+        if (uiState.selectedAgentRequest != null) {
+            tab = 0
+        }
+    }
+
+    rejectTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { rejectTarget = null },
+            title = { Text("Reject ${target.fullName}") },
+            text = {
+                OutlinedTextField(
+                    value = rejectionReasonInput,
+                    onValueChange = { rejectionReasonInput = it },
+                    label = { Text("Rejection reason (required)") },
+                    minLines = 2,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (rejectionReasonInput.trim().length >= 3) {
+                            onRejectAgentRequest(target.id, rejectionReasonInput)
+                            rejectTarget = null
+                            rejectionReasonInput = ""
+                        }
+                    },
+                ) { Text("Confirm Reject", color = GoScrapColors.ErrorCoral) }
+            },
+            dismissButton = { TextButton(onClick = { rejectTarget = null }) { Text("Cancel") } },
+        )
+    }
+
+    uiState.selectedAgentRequest?.let { req ->
+        AlertDialog(
+            onDismissRequest = { onSelectAgentRequest(null) },
+            title = { Text("Agent Application Details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(req.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Email: ${req.email}")
+                    Text("Phone: ${req.phone}")
+                    Text("Email Verified: ${if (req.emailVerified) "Yes" else "No"}")
+                    Text("Status: ${req.status}")
+                    Text("Submitted: ${req.submittedAt.take(19)}")
+                    if (!req.applicationDetails.isNullOrBlank()) {
+                        Text("Details: ${req.applicationDetails}")
+                    }
+                    if (!req.rejectionReason.isNullOrBlank()) {
+                        Text("Rejection Reason: ${req.rejectionReason}", color = GoScrapColors.ErrorCoral)
+                    }
+                }
+            },
+            confirmButton = {
+                if (req.status == "PENDING") {
+                    Button(
+                        onClick = { onApproveAgentRequest(req.id) },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.PureWhite),
+                    ) { Text("APPROVE") }
+                } else {
+                    TextButton(onClick = { onSelectAgentRequest(null) }) { Text("Close") }
+                }
+            },
+            dismissButton = {
+                if (req.status == "PENDING") {
+                    TextButton(
+                        onClick = {
+                            onSelectAgentRequest(null)
+                            rejectTarget = req
+                        },
+                    ) { Text("REJECT", color = GoScrapColors.ErrorCoral) }
+                }
+            },
+        )
+    }
 
     editingMaterial?.let { mat ->
         AlertDialog(
@@ -278,11 +395,18 @@ fun AdminManageScreen(
                 actionLabel = "Refresh",
                 onAction = onRefresh,
             )
-            TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface, contentColor = GoScrapColors.EcoGreen) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Users") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Rates") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Tickets") })
-                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Audit") })
+            ScrollableTabRow(
+                selectedTabIndex = tab,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = GoScrapColors.EcoGreen,
+                edgePadding = 4.dp,
+            ) {
+                val reqLabel = if (uiState.pendingAgentRequestsCount > 0) "Requests (${uiState.pendingAgentRequestsCount})" else "Requests"
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text(reqLabel) })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Users") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Rates") })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Tickets") })
+                Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text("Audit") })
             }
             if (uiState.error != null) Text(uiState.error, color = GoScrapColors.ErrorCoral)
             if (uiState.successMessage != null) Text(uiState.successMessage, color = GoScrapColors.EcoGreen)
@@ -295,6 +419,67 @@ fun AdminManageScreen(
         ) {
             when (tab) {
                 0 -> {
+                    if (uiState.agentRequests.isEmpty()) {
+                        item {
+                            EmptyStateCard(
+                                icon = Icons.Outlined.Badge,
+                                title = "No Agent registration requests",
+                                subtitle = "Verified Pickup Agent applications awaiting Admin approval will appear here.",
+                            )
+                        }
+                    } else {
+                        items(uiState.agentRequests, key = { it.id }) { req ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                onClick = { onSelectAgentRequest(req) },
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(req.fullName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        val pillColor = when (req.status) {
+                                            "APPROVED" -> GoScrapColors.EcoGreen
+                                            "REJECTED" -> GoScrapColors.ErrorCoral
+                                            else -> GoScrapColors.WarningAmber
+                                        }
+                                        StatusPill(req.status, pillColor)
+                                    }
+                                    Text("${req.email} • ${req.phone}", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "Email Verified: ${if (req.emailVerified) "Yes" else "No"} • ${req.submittedAt.take(10)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    req.applicationDetails?.takeIf { it.isNotBlank() }?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    if (req.status == "PENDING") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Button(
+                                                onClick = { onApproveAgentRequest(req.id) },
+                                                modifier = Modifier.weight(1f),
+                                                colors = ButtonDefaults.buttonColors(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.PureWhite),
+                                            ) { Text("APPROVE", fontWeight = FontWeight.Bold) }
+                                            OutlinedButton(
+                                                onClick = { rejectTarget = req },
+                                                modifier = Modifier.weight(1f),
+                                            ) { Text("REJECT", color = GoScrapColors.ErrorCoral) }
+                                        }
+                                    } else if (!req.rejectionReason.isNullOrBlank()) {
+                                        Text("Reason: ${req.rejectionReason}", color = GoScrapColors.ErrorCoral, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                1 -> {
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -344,7 +529,7 @@ fun AdminManageScreen(
                         }
                     }
                 }
-                1 -> {
+                2 -> {
                     items(uiState.materials, key = { it.id }) { mat ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -371,7 +556,7 @@ fun AdminManageScreen(
                         }
                     }
                 }
-                2 -> {
+                3 -> {
                     items(uiState.complaints, key = { it.id }) { ticket ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -397,7 +582,7 @@ fun AdminManageScreen(
                         }
                     }
                 }
-                3 -> {
+                4 -> {
                     items(uiState.auditLogs, key = { it.id }) { log ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),

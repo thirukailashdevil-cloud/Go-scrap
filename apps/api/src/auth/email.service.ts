@@ -9,9 +9,17 @@ import * as nodemailer from 'nodemailer';
 export interface SendOtpEmailParams {
   to: string;
   otp: string;
-  purpose: 'REGISTER' | 'LOGIN';
+  purpose: 'REGISTER' | 'LOGIN' | 'AGENT_REGISTER';
   recipientName?: string;
   expiresMinutes: number;
+}
+
+export interface SendAgentDecisionEmailParams {
+  to: string;
+  applicantName: string;
+  approved: boolean;
+  goScrapId?: string;
+  reason?: string;
 }
 
 @Injectable()
@@ -28,7 +36,13 @@ export class EmailService {
     return Boolean((smtpHost && smtpUser && smtpPass) || resendKey);
   }
 
-  async sendOtpEmail(params: SendOtpEmailParams): Promise<void> {
+  private async sendEmail(params: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    logLabel: string;
+  }): Promise<void> {
     const smtpHost = this.config.get<string>('SMTP_HOST', '').trim();
     const smtpPort = Number(this.config.get<string>('SMTP_PORT', '465'));
     const smtpSecureRaw = this.config.get<string>('SMTP_SECURE', 'true');
@@ -41,12 +55,73 @@ export class EmailService {
       this.config.get<string>('SMTP_FROM', '').trim() ||
       (smtpUser ? `GoScrap <${smtpUser}>` : 'GoScrap <no-reply@goscrap.in>');
 
+    if (smtpHost && smtpUser && smtpPass) {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpSecure,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+
+      await transporter.sendMail({
+        from: fromAddress,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      this.logger.log(`Sent ${params.logLabel} email via SMTP.`);
+      return;
+    }
+
+    if (resendKey) {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        }),
+      });
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        this.logger.error(`Transactional email delivery failed (${response.status})`);
+        throw new ServiceUnavailableException(
+          `Failed to deliver verification email (${response.status}): ${errText || response.statusText}`,
+        );
+      }
+      this.logger.log(`Sent ${params.logLabel} email via transactional HTTP API.`);
+      return;
+    }
+
+    this.logger.warn(
+      'Email OTP requested without SMTP_* or RESEND_API_KEY configured.',
+    );
+    throw new ServiceUnavailableException(
+      'Email OTP service is not configured on the server. Set SMTP_HOST, SMTP_USER, SMTP_PASS (or RESEND_API_KEY) in environment variables.',
+    );
+  }
+
+  async sendOtpEmail(params: SendOtpEmailParams): Promise<void> {
     const actionLabel =
-      params.purpose === 'REGISTER' ? 'complete registration' : 'sign in';
+      params.purpose === 'AGENT_REGISTER'
+        ? 'verify your Pickup Agent application'
+        : params.purpose === 'REGISTER'
+          ? 'complete Customer registration'
+          : 'sign in';
     const greeting = params.recipientName?.trim()
       ? `Hi ${params.recipientName.trim()},`
       : 'Hello,';
-    const subject = `GoScrap Verification Code`;
+    const subject = 'GoScrap Verification Code';
     const text = [
       greeting,
       '',
@@ -68,59 +143,62 @@ export class EmailService {
       </div>
     `.trim();
 
-    if (smtpHost && smtpUser && smtpPass) {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpSecure,
-        auth: {
-          user: smtpUser,
-          pass: smtpPass,
-        },
-      });
+    await this.sendEmail({
+      to: params.to,
+      subject,
+      text,
+      html,
+      logLabel: `${params.purpose} OTP`,
+    });
+  }
 
-      await transporter.sendMail({
-        from: fromAddress,
-        to: params.to,
-        subject,
-        text,
-        html,
-      });
-      this.logger.log(`Sent ${params.purpose} OTP email via SMTP.`);
+  async sendAgentDecisionEmail(params: SendAgentDecisionEmailParams): Promise<void> {
+    if (!this.isConfigured()) {
       return;
     }
+    const greeting = `Hi ${params.applicantName.trim() || 'Applicant'},`;
+    const subject = params.approved
+      ? 'GoScrap Agent Application Approved'
+      : 'GoScrap Agent Application Update';
+    const text = params.approved
+      ? [
+          greeting,
+          '',
+          'Your GoScrap Pickup Agent registration request has been approved by the Administrator.',
+          params.goScrapId ? `Your GoScrap ID: ${params.goScrapId}` : '',
+          'You can now sign in to the GoScrap app using your registered email and password.',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : [
+          greeting,
+          '',
+          'Your GoScrap Pickup Agent registration request was not approved.',
+          params.reason ? `Reason: ${params.reason}` : '',
+          'Please contact the administrator if you need further details.',
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-    if (resendKey) {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          to: [params.to],
-          subject,
-          text,
-          html,
-        }),
-      });
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        this.logger.error(`Transactional email delivery failed (${response.status})`);
-        throw new ServiceUnavailableException(
-          `Failed to deliver verification email (${response.status}): ${errText || response.statusText}`,
-        );
-      }
-      this.logger.log(`Sent ${params.purpose} OTP email via transactional HTTP API.`);
-      return;
-    }
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+        <h2 style="color: ${params.approved ? '#15803d' : '#b91c1c'}; margin-top: 0;">${subject}</h2>
+        <p style="color: #1e293b;">${greeting}</p>
+        <p style="color: #334155;">${
+          params.approved
+            ? 'Your GoScrap Pickup Agent account is now active. You can sign in using your registered email and password.'
+            : `Your Pickup Agent registration request was not approved.${params.reason ? ` Reason: ${params.reason}` : ''}`
+        }</p>
+        ${params.approved && params.goScrapId ? `<p style="color: #166534; font-weight: bold;">GoScrap ID: ${params.goScrapId}</p>` : ''}
+      </div>
+    `.trim();
 
-    this.logger.warn(
-      'Email OTP requested without SMTP_* or RESEND_API_KEY configured.',
-    );
-    throw new ServiceUnavailableException(
-      'Email OTP service is not configured on the server. Set SMTP_HOST, SMTP_USER, SMTP_PASS (or RESEND_API_KEY) in environment variables.',
-    );
+    await this.sendEmail({
+      to: params.to,
+      subject,
+      text,
+      html,
+      logLabel: params.approved ? 'agent-approved' : 'agent-rejected',
+    });
   }
 }

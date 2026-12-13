@@ -24,6 +24,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.interface';
 import { sanitizeSelfUser } from '../users/users.service';
 import {
+  AdminLoginDto,
   LoginDto,
   LogoutDto,
   RefreshTokenDto,
@@ -117,19 +118,74 @@ export class AuthService {
       }
     }
 
+    if (
+      dto.password &&
+      dto.confirmPassword !== undefined &&
+      dto.password !== dto.confirmPassword
+    ) {
+      throw new BadRequestException('Passwords do not match');
+    }
+
     let recipientName = dto.fullName?.trim();
-    if (purpose === OtpPurpose.REGISTER) {
+    if (
+      purpose === OtpPurpose.REGISTER ||
+      purpose === OtpPurpose.AGENT_REGISTER
+    ) {
       const existing = await this.prisma.user.findUnique({ where: { email } });
       if (existing) {
         throw new ConflictException('Email is already registered');
       }
+      const pendingAgent = (
+        this.prisma as any
+      ).agentRegistrationRequest?.findFirst
+        ? await this.prisma.agentRegistrationRequest.findFirst({
+            where: { email, status: 'PENDING' },
+            select: { id: true },
+          })
+        : null;
+      if (pendingAgent) {
+        throw new ConflictException(
+          'An Agent registration request for this email is already pending Admin approval',
+        );
+      }
       if (!recipientName || recipientName.length < 2) {
         throw new BadRequestException(
-          'Full name is required to register a GoScrap account',
+          purpose === OtpPurpose.AGENT_REGISTER
+            ? 'Full name is required to apply as a Pickup Agent'
+            : 'Full name is required to register a GoScrap account',
+        );
+      }
+      if (
+        purpose === OtpPurpose.AGENT_REGISTER &&
+        (!dto.password || dto.password.length < 6)
+      ) {
+        throw new BadRequestException(
+          'Password (min 6 characters) is required for Agent registration',
         );
       }
     } else {
       const existing = await this.prisma.user.findUnique({ where: { email } });
+      if (!existing) {
+        const pendingOrRejected = (
+          this.prisma as any
+        ).agentRegistrationRequest?.findFirst
+          ? await this.prisma.agentRegistrationRequest.findFirst({
+              where: { email },
+              orderBy: { submittedAt: 'desc' },
+              select: { status: true },
+            })
+          : null;
+        if (pendingOrRejected?.status === 'PENDING') {
+          throw new ForbiddenException(
+            'Your Agent registration is awaiting Admin approval.',
+          );
+        }
+        if (pendingOrRejected?.status === 'REJECTED') {
+          throw new ForbiddenException(
+            'Your Agent registration request was not approved. Please contact the administrator.',
+          );
+        }
+      }
       if (!existing || !existing.isActive) {
         throw new NotFoundException(
           'No active GoScrap account found for this email. Please register first.',
@@ -230,6 +286,50 @@ export class AuthService {
       );
     }
 
+    if (
+      dto.password &&
+      dto.confirmPassword !== undefined &&
+      dto.password !== dto.confirmPassword
+    ) {
+      throw new BadRequestException('Passwords do not match');
+    }
+
+    if (purpose === OtpPurpose.AGENT_REGISTER) {
+      const claimed = await this.prisma.emailOtp.updateMany({
+        where: {
+          id: record.id,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException(
+          'Verification code was already used or expired.',
+        );
+      }
+      const verificationToken = await this.jwtService.signAsync(
+        {
+          sub: email,
+          purpose: 'AGENT_REGISTER',
+          otpId: record.id,
+        },
+        {
+          secret: this.config.get<string>(
+            'JWT_ACCESS_SECRET',
+            'dev-access-secret',
+          ),
+          expiresIn: '15m',
+        },
+      );
+      return {
+        ok: true,
+        requiresApproval: true,
+        email,
+        verificationToken,
+      };
+    }
+
     const user = await this.prisma.$transaction(async (tx) => {
       const claim = await tx.emailOtp.updateMany({
         where: {
@@ -249,6 +349,17 @@ export class AuthService {
         const existing = await tx.user.findUnique({ where: { email } });
         if (existing) {
           throw new ConflictException('Email is already registered');
+        }
+        const pendingAgent = (tx as any).agentRegistrationRequest?.findFirst
+          ? await tx.agentRegistrationRequest.findFirst({
+              where: { email, status: 'PENDING' },
+              select: { id: true },
+            })
+          : null;
+        if (pendingAgent) {
+          throw new ConflictException(
+            'An Agent registration request for this email is already pending Admin approval',
+          );
         }
         const resolvedName = (
           dto.fullName?.trim() ||
@@ -300,36 +411,57 @@ export class AuthService {
     return this.issueTokens(user, dto.deviceInfo, dto.deviceId);
   }
 
-  async register(dto: RegisterDto) {
-    const email = dto.email.trim().toLowerCase();
-    const existing = await this.prisma.user.findUnique({ where: { email } });
-    if (existing) {
-      throw new ConflictException('Email is already registered');
+  async register(dto: RegisterDto, requestIp?: string) {
+    if (
+      dto.confirmPassword !== undefined &&
+      dto.password !== dto.confirmPassword
+    ) {
+      throw new BadRequestException('Passwords do not match');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 10);
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        passwordHash,
-        fullName: dto.fullName.trim(),
-        phone: dto.phone?.trim() || null,
-        role: UserRole.CUSTOMER,
+    const otpResult = await this.sendOtp(
+      {
+        email: dto.email,
+        purpose: OtpPurpose.REGISTER,
+        fullName: dto.fullName,
+        phone: dto.phone,
+        password: dto.password,
+        confirmPassword: dto.confirmPassword,
       },
-    });
+      requestIp,
+    );
 
-    await this.upsertDeviceIfProvided(user.id, {
-      deviceId: dto.deviceId,
-      deviceName: dto.deviceName || dto.deviceInfo,
-      fcmToken: dto.fcmToken,
-    });
-
-    return this.issueTokens(user, dto.deviceInfo, dto.deviceId);
+    return {
+      ...otpResult,
+      requiresOtpVerification: true,
+    };
   }
 
   async login(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      const pendingOrRejected = (
+        this.prisma as any
+      ).agentRegistrationRequest?.findFirst
+        ? await this.prisma.agentRegistrationRequest.findFirst({
+            where: { email },
+            orderBy: { submittedAt: 'desc' },
+            select: { status: true },
+          })
+        : null;
+      if (pendingOrRejected?.status === 'PENDING') {
+        throw new ForbiddenException(
+          'Your Agent registration is awaiting Admin approval.',
+        );
+      }
+      if (pendingOrRejected?.status === 'REJECTED') {
+        throw new ForbiddenException(
+          'Your Agent registration request was not approved. Please contact the administrator.',
+        );
+      }
+    }
+
     if (!user || !user.isActive || !user.passwordHash) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -337,6 +469,18 @@ export class AuthService {
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
       throw new UnauthorizedException('Invalid email or password');
+    }
+
+    if (!user.isEmailVerified) {
+      throw new ForbiddenException(
+        'Please verify your email OTP before signing in.',
+      );
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Use the Administrator portal to sign in.',
+      );
     }
 
     const updated = await this.prisma.user.update({
@@ -353,9 +497,29 @@ export class AuthService {
     return this.issueTokens(updated, dto.deviceInfo, dto.deviceId);
   }
 
-  async adminLogin(dto: LoginDto) {
-    const email = dto.email.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({ where: { email } });
+  async adminLogin(dto: AdminLoginDto) {
+    const rawIdentifier = (dto.username || dto.email || '').trim();
+    if (!rawIdentifier) {
+      throw new UnauthorizedException(
+        'Enter administrator username and password.',
+      );
+    }
+
+    const lowered = rawIdentifier.toLowerCase();
+    let user: User | null = null;
+    if ((this.prisma.user as any).findFirst) {
+      user = await this.prisma.user.findFirst({
+        where: {
+          OR: [
+            { username: { equals: rawIdentifier, mode: 'insensitive' } },
+            { email: lowered },
+          ],
+        },
+      });
+    } else {
+      user = await this.prisma.user.findUnique({ where: { email: lowered } });
+    }
+
     if (!user || !user.isActive || !user.passwordHash) {
       throw new UnauthorizedException('Invalid administrator credentials');
     }

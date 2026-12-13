@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AddressesModule } from './addresses/addresses.module';
 import { AdminModule } from './admin/admin.module';
+import { AgentRegistrationModule } from './agent-registration/agent-registration.module';
 import { AppController } from './app.controller';
 import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
@@ -29,6 +30,7 @@ import { UsersModule } from './users/users.module';
     CatalogModule,
     ChatModule,
     PickupsModule,
+    AgentRegistrationModule,
     AdminModule,
   ],
   controllers: [AppController],

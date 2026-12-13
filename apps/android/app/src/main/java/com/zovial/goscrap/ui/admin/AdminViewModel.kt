@@ -18,10 +18,14 @@ data class AdminUiState(
     val materials: List<MaterialDto> = emptyList(),
     val complaints: List<ComplaintDto> = emptyList(),
     val auditLogs: List<AuditLogDto> = emptyList(),
+    val agentRequests: List<AgentRegistrationRequestDto> = emptyList(),
+    val selectedAgentRequest: AgentRegistrationRequestDto? = null,
+    val notifications: List<NotificationDto> = emptyList(),
     val error: String? = null,
     val successMessage: String? = null,
 ) {
     val agents: List<UserDto> get() = users.filter { it.role == "PICKUP_AGENT" && it.isActive }
+    val pendingAgentRequestsCount: Int get() = agentRequests.count { it.status == "PENDING" }
 }
 
 class AdminViewModel(private val container: AppContainer) : ViewModel() {
@@ -37,6 +41,8 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
             val materials = container.catalogRepository.getMaterials(all = true).getOrDefault(_uiState.value.materials)
             val complaints = container.pickupRepository.listAllComplaints().getOrDefault(_uiState.value.complaints)
             val logs = container.adminRepository.listAuditLogs(50).getOrDefault(_uiState.value.auditLogs)
+            val requests = container.adminRepository.listAgentRequests().getOrDefault(_uiState.value.agentRequests)
+            val notifications = container.adminRepository.listNotifications().getOrDefault(_uiState.value.notifications)
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
@@ -46,6 +52,8 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
                 materials = materials,
                 complaints = complaints,
                 auditLogs = logs,
+                agentRequests = requests,
+                notifications = notifications,
             )
         }
     }
@@ -124,6 +132,73 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(error = PbHelpers.parseErrorMessage(err, "Failed to resolve"))
+                }
+        }
+    }
+
+    fun selectAgentRequest(request: AgentRegistrationRequestDto?) {
+        _uiState.value = _uiState.value.copy(selectedAgentRequest = request)
+    }
+
+    fun openAgentRequestById(requestId: String) {
+        val local = _uiState.value.agentRequests.find { it.id == requestId }
+        if (local != null) {
+            _uiState.value = _uiState.value.copy(selectedAgentRequest = local)
+        }
+        viewModelScope.launch {
+            container.adminRepository.getAgentRequest(requestId)
+                .onSuccess { req ->
+                    _uiState.value = _uiState.value.copy(selectedAgentRequest = req)
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(error = PbHelpers.parseErrorMessage(err, "Could not load Agent request"))
+                }
+        }
+    }
+
+    fun approveAgentRequest(requestId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, successMessage = null)
+            container.adminRepository.approveAgentRequest(requestId)
+                .onSuccess { res ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedAgentRequest = null,
+                        successMessage = "Approved ${res.agentUser.fullName} (${res.agentUser.goScrapId}).",
+                    )
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Approval failed"),
+                    )
+                }
+        }
+    }
+
+    fun rejectAgentRequest(requestId: String, reason: String) {
+        if (reason.trim().length < 3) {
+            _uiState.value = _uiState.value.copy(error = "Enter a rejection reason (min 3 chars).")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, successMessage = null)
+            container.adminRepository.rejectAgentRequest(requestId, reason)
+                .onSuccess { req ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedAgentRequest = null,
+                        successMessage = "Rejected request for ${req.fullName}.",
+                    )
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Rejection failed"),
+                    )
                 }
         }
     }

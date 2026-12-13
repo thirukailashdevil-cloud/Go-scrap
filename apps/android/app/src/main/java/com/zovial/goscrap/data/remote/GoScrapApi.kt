@@ -15,16 +15,26 @@ interface GoScrapApi {
     suspend fun sendOtp(@Body body: SendOtpRequestDto): SendOtpResponseDto
 
     @POST("auth/verify-otp")
-    suspend fun verifyOtp(@Body body: VerifyOtpRequestDto): AuthResponseDto
+    suspend fun verifyOtp(@Body body: VerifyOtpRequestDto): OtpVerifyResponseDto
 
     @POST("auth/register")
-    suspend fun register(@Body body: RegisterRequestDto): AuthResponseDto
+    suspend fun register(@Body body: RegisterRequestDto): SendOtpResponseDto
 
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): AuthResponseDto
 
     @POST("auth/admin/login")
-    suspend fun adminLogin(@Body body: LoginRequestDto): AuthResponseDto
+    suspend fun adminLogin(@Body body: AdminLoginRequestDto): AuthResponseDto
+
+    @POST("agent-registration/request")
+    suspend fun submitAgentRegistrationRequest(
+        @Body body: CreateAgentRequestDto,
+    ): AgentRegistrationRequestDto
+
+    @GET("agent-registration/status")
+    suspend fun getAgentRegistrationStatus(
+        @Query("email") email: String,
+    ): AgentRegistrationStatusDto
 
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequestDto): AuthResponseDto
@@ -234,4 +244,24 @@ interface GoScrapApi {
 
     @GET("admin/audit-logs")
     suspend fun adminAuditLogs(@Query("limit") limit: Int = 50): List<AuditLogDto>
+
+    @GET("admin/agent-requests")
+    suspend fun adminAgentRequests(
+        @Query("status") status: String? = null,
+    ): List<AgentRegistrationRequestDto>
+
+    @GET("admin/agent-requests/{id}")
+    suspend fun adminAgentRequestDetail(@Path("id") id: String): AgentRegistrationRequestDto
+
+    @POST("admin/agent-requests/{id}/approve")
+    suspend fun adminApproveAgentRequest(@Path("id") id: String): ApproveAgentResponseDto
+
+    @POST("admin/agent-requests/{id}/reject")
+    suspend fun adminRejectAgentRequest(
+        @Path("id") id: String,
+        @Body body: RejectAgentRequestDto,
+    ): AgentRegistrationRequestDto
+
+    @GET("admin/notifications")
+    suspend fun adminNotifications(): List<NotificationDto>
 }

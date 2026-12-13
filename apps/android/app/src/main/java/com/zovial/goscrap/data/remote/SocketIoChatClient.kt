@@ -62,6 +62,9 @@ class SocketIoChatClient(private val json: Json) {
     private val _presenceEvents = MutableSharedFlow<SocketPresenceEvent>(extraBufferCapacity = 32)
     val presenceEvents: SharedFlow<SocketPresenceEvent> = _presenceEvents.asSharedFlow()
 
+    private val _agentRequestEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    val agentRequestEvents: SharedFlow<Unit> = _agentRequestEvents.asSharedFlow()
+
     fun connect(token: String) {
         if (token.isBlank()) return
         disconnect()
@@ -133,6 +136,9 @@ class SocketIoChatClient(private val json: Json) {
             if (userId.isNotBlank()) {
                 _presenceEvents.tryEmit(SocketPresenceEvent(userId, isOnline, lastSeenAt))
             }
+        }
+        client.on("agent_request_created") {
+            _agentRequestEvents.tryEmit(Unit)
         }
 
         socket = client

@@ -19,6 +19,12 @@ export class RegisterDto {
   @MinLength(6)
   password: string;
 
+  @ApiPropertyOptional({ minLength: 6, example: 'GoScrap@2026' })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  confirmPassword?: string;
+
   @ApiProperty({ example: 'Ananya Customer' })
   @IsString()
   @MinLength(2)
@@ -80,6 +86,44 @@ export class LoginDto {
   fcmToken?: string;
 }
 
+export class AdminLoginDto {
+  @ApiPropertyOptional({ example: 'Nithu' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  username?: string;
+
+  @ApiPropertyOptional({ example: 'admin@goscrap.in' })
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @ApiProperty({ example: 'AdminPassword' })
+  @IsString()
+  @MinLength(1)
+  password: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceInfo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  fcmToken?: string;
+}
+
 export class SendOtpDto {
   @ApiProperty({ example: 'customer@example.com' })
   @IsEmail()
@@ -105,6 +149,12 @@ export class SendOtpDto {
   @IsString()
   @MinLength(6)
   password?: string;
+
+  @ApiPropertyOptional({ minLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  confirmPassword?: string;
 }
 
 export class VerifyOtpDto {
@@ -137,6 +187,12 @@ export class VerifyOtpDto {
   @IsString()
   @MinLength(6)
   password?: string;
+
+  @ApiPropertyOptional({ minLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  confirmPassword?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

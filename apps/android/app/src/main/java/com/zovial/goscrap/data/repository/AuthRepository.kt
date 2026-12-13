@@ -44,6 +44,7 @@ class AuthRepository(
         fullName: String? = null,
         phone: String? = null,
         password: String? = null,
+        confirmPassword: String? = null,
     ): Result<SendOtpResponseDto> = runCatching {
         api.sendOtp(
             SendOtpRequestDto(
@@ -52,6 +53,7 @@ class AuthRepository(
                 fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
                 phone = phone?.trim()?.takeIf { it.isNotBlank() },
                 password = password?.takeIf { it.isNotBlank() },
+                confirmPassword = confirmPassword?.takeIf { it.isNotBlank() },
             ),
         )
     }
@@ -63,6 +65,7 @@ class AuthRepository(
         fullName: String? = null,
         phone: String? = null,
         password: String? = null,
+        confirmPassword: String? = null,
     ): Result<UserDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()
@@ -74,15 +77,63 @@ class AuthRepository(
                 fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
                 phone = phone?.trim()?.takeIf { it.isNotBlank() },
                 password = password?.takeIf { it.isNotBlank() },
+                confirmPassword = confirmPassword?.takeIf { it.isNotBlank() },
                 deviceId = deviceId,
                 deviceName = deviceName(),
                 fcmToken = fcmToken,
                 deviceInfo = deviceName(),
             ),
         )
-        persistAuth(resp)
+        if (resp.accessToken.isBlank()) {
+            error("Verification did not return an authenticated session.")
+        }
+        val auth = AuthResponseDto(
+            accessToken = resp.accessToken,
+            refreshToken = resp.refreshToken,
+            expiresIn = resp.expiresIn,
+            user = resp.user,
+        )
+        persistAuth(auth)
         resp.user
     }
+
+    suspend fun verifyAgentAndSubmitRequest(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        confirmPassword: String,
+        applicationDetails: String?,
+        otp: String,
+    ): Result<AgentRegistrationRequestDto> = runCatching {
+        val otpResp = api.verifyOtp(
+            VerifyOtpRequestDto(
+                email = email.trim(),
+                otp = otp.trim(),
+                purpose = "AGENT_REGISTER",
+                fullName = fullName.trim(),
+                phone = phone.trim(),
+                password = password,
+                confirmPassword = confirmPassword,
+            ),
+        )
+        val token = otpResp.verificationToken?.takeIf { it.isNotBlank() }
+            ?: error("OTP verification did not produce an agent verification token.")
+        api.submitAgentRegistrationRequest(
+            CreateAgentRequestDto(
+                fullName = fullName.trim(),
+                email = email.trim(),
+                phone = phone.trim(),
+                password = password,
+                confirmPassword = confirmPassword,
+                applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
+                verificationToken = token,
+            ),
+        )
+    }
+
+    suspend fun checkAgentRegistrationStatus(email: String): Result<AgentRegistrationStatusDto> =
+        runCatching { api.getAgentRegistrationStatus(email.trim()) }
 
     suspend fun login(email: String, password: String): Result<UserDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
@@ -101,12 +152,14 @@ class AuthRepository(
         resp.user
     }
 
-    suspend fun adminLogin(email: String, password: String): Result<UserDto> = runCatching {
+    suspend fun adminLogin(usernameOrEmail: String, password: String): Result<UserDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()
+        val cleaned = usernameOrEmail.trim()
         val resp = api.adminLogin(
-            LoginRequestDto(
-                email = email.trim(),
+            AdminLoginRequestDto(
+                username = if (cleaned.contains("@")) null else cleaned,
+                email = if (cleaned.contains("@")) cleaned else null,
                 password = password,
                 deviceInfo = deviceName(),
                 deviceId = deviceId,
@@ -126,10 +179,10 @@ class AuthRepository(
         email: String,
         phone: String,
         password: String,
-    ): Result<UserDto> = runCatching {
+    ): Result<SendOtpResponseDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()
-        val resp = api.register(
+        api.register(
             RegisterRequestDto(
                 email = email.trim(),
                 password = password,
@@ -141,8 +194,6 @@ class AuthRepository(
                 fcmToken = fcmToken,
             ),
         )
-        persistAuth(resp)
-        resp.user
     }
 
     suspend fun fetchProfile(): Result<UserDto> = runCatching {

@@ -444,7 +444,7 @@ fun LoginScreen(
                 Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = EcoDarkGreen, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Create a new Customer account",
+                    "Create a new account (Customer / Agent)",
                     color = EcoDarkGreen,
                     fontWeight = FontWeight.Medium,
                 )
@@ -635,10 +635,11 @@ fun AdminAuthScreen(
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it; onClearMessages() },
-                label = { Text("Administrator Email") },
-                leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                label = { Text("Administrator Username") },
+                placeholder = { Text("e.g. Nithu") },
+                leadingIcon = { Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -692,8 +693,10 @@ fun AdminAuthScreen(
 @Composable
 fun RegisterScreen(
     state: AuthUiState,
-    onSendRegisterOtp: (name: String, email: String, phone: String, pass: String) -> Unit,
-    onVerifyRegisterOtp: (name: String, email: String, phone: String, pass: String, otp: String) -> Unit,
+    onSelectRole: (String) -> Unit,
+    onSendRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String) -> Unit,
+    onVerifyRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String, otp: String) -> Unit,
+    onCheckAgentStatus: (email: String) -> Unit,
     onChangeEmail: () -> Unit,
     onBackToLogin: () -> Unit,
     onClearMessages: () -> Unit,
@@ -702,7 +705,13 @@ fun RegisterScreen(
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var applicationDetails by remember { mutableStateOf("") }
     var otp by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+
+    val isAgentRole = state.registrationRole == "PICKUP_AGENT"
+    val submittedAgent = state.agentRequestSubmitted
 
     Column(
         modifier = Modifier
@@ -714,157 +723,304 @@ fun RegisterScreen(
             .padding(24.dp),
     ) {
         GoScrapBrandMark()
-        Spacer(Modifier.height(20.dp))
-        Text("NEW CUSTOMER", style = MaterialTheme.typography.labelMedium, color = GoScrapColors.EcoGreen)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = if (isAgentRole) "AGENT APPLICATION" else "NEW CUSTOMER",
+            style = MaterialTheme.typography.labelMedium,
+            color = GoScrapColors.EcoGreen,
+        )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (state.otpSentForRegister) "Verify Email OTP" else "Create Customer Account",
+            text = when {
+                submittedAgent != null -> "Awaiting Admin Approval"
+                state.otpSentForRegister -> "Verify Email OTP"
+                isAgentRole -> "Apply as Pickup Agent"
+                else -> "Create Customer Account"
+            },
             style = MaterialTheme.typography.headlineMedium,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (state.otpSentForRegister) {
-                "Enter the 6-digit code sent to ${state.pendingEmail} to verify your email and receive your GoScrap Customer ID."
-            } else {
-                "Register with your email to verify via OTP and get a unique GoScrap ID (e.g. GS-100001)."
+            text = when {
+                submittedAgent != null ->
+                    "Your verified Agent request is queued for Administrator review. You can sign in once approved."
+                state.otpSentForRegister ->
+                    "Enter the 6-digit verification code sent to ${state.pendingEmail}."
+                isAgentRole ->
+                    "Verify your email OTP and submit an Agent registration request for Administrator review."
+                else ->
+                    "Complete your profile and verify your email OTP to receive your unique GoScrap Customer ID."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(16.dp))
 
-        if (!state.otpSentForRegister) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it; onClearMessages() },
-                label = { Text("Full name") },
-                leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                singleLine = true,
+        if (submittedAgent != null) {
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = { email = it; onClearMessages() },
-                label = { Text("Email address") },
-                leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it; onClearMessages() },
-                label = { Text("Phone (optional)") },
-                leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it; onClearMessages() },
-                label = { Text("Password (optional, min 6 chars)") },
-                leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, GoScrapColors.EcoGreen.copy(alpha = 0.45f)),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("APPLICATION DETAILS", style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
+                    Text("Applicant: ${submittedAgent.fullName}", fontWeight = FontWeight.Bold)
+                    Text("Email: ${submittedAgent.email}")
+                    Text("Phone: ${submittedAgent.phone}")
+                    Text("Status: ${state.agentStatusResult?.status ?: submittedAgent.status}", color = GoScrapColors.WarningAmber, fontWeight = FontWeight.SemiBold)
+                    state.agentStatusResult?.rejectionReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                        Text("Reason: $reason", color = GoScrapColors.ErrorCoral)
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            if (state.error != null) {
+                AuthBanner(message = state.error, isError = true)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (state.infoMessage != null) {
+                AuthBanner(message = state.infoMessage, isError = false)
+                Spacer(Modifier.height(10.dp))
+            }
+            OutlinedButton(
+                onClick = { onCheckAgentStatus(submittedAgent.email) },
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("Check Approval Status")
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onBackToLogin,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GoScrapColors.EcoGreen,
+                    contentColor = GoScrapColors.PureWhite,
+                ),
+            ) {
+                Text("BACK TO SIGN IN", fontWeight = FontWeight.Bold)
+            }
         } else {
-            OutlinedTextField(
-                value = otp,
-                onValueChange = { input ->
-                    if (input.length <= 6 && input.all { it.isDigit() }) {
-                        otp = input
-                        onClearMessages()
+            if (!state.otpSentForRegister) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilterChip(
+                        selected = !isAgentRole,
+                        onClick = { onSelectRole("CUSTOMER") },
+                        label = { Text("Customer") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilterChip(
+                        selected = isAgentRole,
+                        onClick = { onSelectRole("PICKUP_AGENT") },
+                        label = { Text("Pickup Agent") },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; onClearMessages() },
+                    label = { Text("Full name") },
+                    leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it; onClearMessages() },
+                    label = { Text("Email address") },
+                    leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it; onClearMessages() },
+                    label = { Text("Mobile number") },
+                    leadingIcon = { Icon(Icons.Outlined.Phone, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                if (isAgentRole) {
+                    OutlinedTextField(
+                        value = applicationDetails,
+                        onValueChange = { applicationDetails = it; onClearMessages() },
+                        label = { Text("Vehicle / Service Zone Details") },
+                        placeholder = { Text("e.g. Cargo bike, North Chennai") },
+                        leadingIcon = { Icon(Icons.Outlined.TwoWheeler, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; onClearMessages() },
+                    label = { Text("Password (min 6 chars)") },
+                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = "Toggle password",
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it; onClearMessages() },
+                    label = { Text("Confirm password") },
+                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = otp,
+                    onValueChange = { input ->
+                        if (input.length <= 6 && input.all { it.isDigit() }) {
+                            otp = input
+                            onClearMessages()
+                        }
+                    },
+                    label = { Text("6-digit Email OTP") },
+                    leadingIcon = { Icon(Icons.Outlined.Pin, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            otp = ""
+                            onChangeEmail()
+                        },
+                    ) {
+                        Text("Change Email", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(
+                        onClick = {
+                            onSendRegisterOtp(
+                                state.registrationRole,
+                                name,
+                                email,
+                                phone,
+                                password,
+                                confirmPassword,
+                            )
+                        },
+                        enabled = !state.isLoading && state.otpResendSecondsLeft == 0,
+                    ) {
+                        Text(
+                            text = if (state.otpResendSecondsLeft > 0) {
+                                "Resend in ${state.otpResendSecondsLeft}s"
+                            } else {
+                                "Resend OTP"
+                            },
+                            color = GoScrapColors.EcoGreen,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            if (state.error != null) {
+                AuthBanner(message = state.error, isError = true)
+                Spacer(Modifier.height(12.dp))
+            }
+            if (state.infoMessage != null) {
+                AuthBanner(message = state.infoMessage, isError = false)
+                Spacer(Modifier.height(12.dp))
+            }
+
+            Button(
+                onClick = {
+                    if (state.otpSentForRegister) {
+                        onVerifyRegisterOtp(
+                            state.registrationRole,
+                            name,
+                            email,
+                            phone,
+                            password,
+                            confirmPassword,
+                            applicationDetails,
+                            otp,
+                        )
+                    } else {
+                        onSendRegisterOtp(
+                            state.registrationRole,
+                            name,
+                            email,
+                            phone,
+                            password,
+                            confirmPassword,
+                        )
                     }
                 },
-                label = { Text("6-digit Email OTP") },
-                leadingIcon = { Icon(Icons.Outlined.Pin, contentDescription = null) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = GoScrapColors.EcoGreen,
+                    contentColor = GoScrapColors.PureWhite,
+                ),
             ) {
-                TextButton(
-                    onClick = {
-                        otp = ""
-                        onChangeEmail()
-                    },
-                ) {
-                    Text("Change Email", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(
-                    onClick = { onSendRegisterOtp(name, email, phone, password) },
-                    enabled = !state.isLoading && state.otpResendSecondsLeft == 0,
-                ) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.PureWhite)
+                } else {
                     Text(
-                        text = if (state.otpResendSecondsLeft > 0) {
-                            "Resend in ${state.otpResendSecondsLeft}s"
-                        } else {
-                            "Resend OTP"
+                        text = when {
+                            state.otpSentForRegister && isAgentRole -> "VERIFY OTP & SUBMIT APPLICATION"
+                            state.otpSentForRegister -> "VERIFY & CREATE ACCOUNT"
+                            else -> "SEND VERIFICATION OTP"
                         },
-                        color = GoScrapColors.EcoGreen,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
-        }
 
-        Spacer(Modifier.height(16.dp))
-
-        if (state.error != null) {
-            AuthBanner(message = state.error, isError = true)
             Spacer(Modifier.height(12.dp))
-        }
-        if (state.infoMessage != null) {
-            AuthBanner(message = state.infoMessage, isError = false)
-            Spacer(Modifier.height(12.dp))
-        }
-
-        Button(
-            onClick = {
-                if (state.otpSentForRegister) {
-                    onVerifyRegisterOtp(name, email, phone, password, otp)
-                } else {
-                    onSendRegisterOtp(name, email, phone, password)
-                }
-            },
-            enabled = !state.isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = GoScrapColors.EcoGreen,
-                contentColor = GoScrapColors.PureWhite,
-            ),
-        ) {
-            if (state.isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = GoScrapColors.PureWhite)
-            } else {
-                Text(
-                    text = if (state.otpSentForRegister) "VERIFY & CREATE ACCOUNT" else "SEND VERIFICATION OTP",
-                    fontWeight = FontWeight.Bold,
-                )
+            TextButton(
+                onClick = onBackToLogin,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("Already have an account? Sign in", color = GoScrapColors.EcoGreen)
             }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        TextButton(
-            onClick = onBackToLogin,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) {
-            Text("Already have an account? Sign in", color = GoScrapColors.EcoGreen)
         }
     }
 }

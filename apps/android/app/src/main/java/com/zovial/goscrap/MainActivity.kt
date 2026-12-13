@@ -61,22 +61,32 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private var deepLinkConversationId by mutableStateOf<String?>(null)
+    private var deepLinkAgentRequestId by mutableStateOf<String?>(null)
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { deepLinkConversationId = it }
+        val notifType = intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_NOTIFICATION_TYPE)
+            ?: intent?.getStringExtra("type")
+        val reqId = intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_AGENT_REQUEST_ID)
+            ?: intent?.getStringExtra("requestId")
+        if ((notifType == "AGENT_REGISTRATION_REQUEST" || !reqId.isNullOrBlank()) && !reqId.isNullOrBlank()) {
+            deepLinkAgentRequestId = reqId
+        }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
-            ?.takeIf { it.isNotBlank() }
-            ?.let { deepLinkConversationId = it }
+        handleDeepLinkIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
 
-        deepLinkConversationId = intent
-            ?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
-            ?.takeIf { it.isNotBlank() }
+        handleDeepLinkIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -152,6 +162,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(session.isLoggedIn, session.role) {
+                if (session.isLoggedIn && session.role == UserRole.ADMIN) {
+                    container.socketClient.agentRequestEvents.collect {
+                        adminViewModel.refreshAll()
+                    }
+                }
+            }
+
             LaunchedEffect(isOnline, session.isLoggedIn) {
                 if (isOnline && session.isLoggedIn) {
                     container.chatRepository.syncPendingMessages()
@@ -184,11 +202,19 @@ class MainActivity : ComponentActivity() {
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
 
-                LaunchedEffect(deepLinkConversationId, session.isLoggedIn, currentRoute) {
+                LaunchedEffect(deepLinkConversationId, deepLinkAgentRequestId, session.isLoggedIn, session.role, currentRoute) {
                     val targetConv = deepLinkConversationId
                     if (!targetConv.isNullOrBlank() && session.isLoggedIn && currentRoute != Routes.SPLASH) {
                         deepLinkConversationId = null
                         navController.navigate(Routes.chatDetail(targetConv)) {
+                            launchSingleTop = true
+                        }
+                    }
+                    val targetReq = deepLinkAgentRequestId
+                    if (!targetReq.isNullOrBlank() && session.isLoggedIn && session.role == UserRole.ADMIN && currentRoute != Routes.SPLASH) {
+                        deepLinkAgentRequestId = null
+                        adminViewModel.openAgentRequestById(targetReq)
+                        navController.navigate(Routes.ADMIN_MANAGE) {
                             launchSingleTop = true
                         }
                     }
@@ -314,18 +340,23 @@ class MainActivity : ComponentActivity() {
                         composable(Routes.REGISTER) {
                             RegisterScreen(
                                 state = authState,
-                                onSendRegisterOtp = { name, email, phone, pass ->
-                                    authViewModel.sendRegisterOtp(name, email, phone, pass)
+                                onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
+                                onSendRegisterOtp = { role, name, email, phone, pass, confirmPass ->
+                                    authViewModel.sendRegisterOtp(role, name, email, phone, pass, confirmPass)
                                 },
-                                onVerifyRegisterOtp = { name, email, phone, pass, otp ->
-                                    authViewModel.verifyRegisterOtp(name, email, phone, pass, otp) { role ->
-                                        navController.navigate(homeForRole(role)) {
+                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp ->
+                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp) { userRole ->
+                                        navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
+                                onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
-                                onBackToLogin = { navController.popBackStack() },
+                                onBackToLogin = {
+                                    authViewModel.resetRegisterState()
+                                    navController.popBackStack()
+                                },
                                 onClearMessages = { authViewModel.clearMessages() },
                             )
                         }
@@ -442,6 +473,9 @@ class MainActivity : ComponentActivity() {
                                 AdminManageScreen(
                                     uiState = adminUiState,
                                     onRefresh = { adminViewModel.refreshAll() },
+                                    onSelectAgentRequest = { adminViewModel.selectAgentRequest(it) },
+                                    onApproveAgentRequest = { adminViewModel.approveAgentRequest(it) },
+                                    onRejectAgentRequest = { id, reason -> adminViewModel.rejectAgentRequest(id, reason) },
                                     onCreateAgent = { name, email, phone, pass ->
                                         adminViewModel.createAgent(name, email, phone, pass)
                                     },
