@@ -43,7 +43,9 @@ describe('EmailService (Resend HTTPS SDK)', () => {
       expect.objectContaining({
         from: 'GoScrap <no-reply@mail.example.com>',
         to: ['customer@example.com'],
-        subject: 'GoScrap Verification Code',
+        subject: 'GoScrap – Your Email Verification Code',
+        text: expect.stringContaining('GoScrap support will never ask you for your OTP.'),
+        html: expect.stringContaining('#ffffff'),
       }),
     );
     expect(logSpy).toHaveBeenCalledWith(
@@ -52,6 +54,25 @@ describe('EmailService (Resend HTTPS SDK)', () => {
     const logged = logSpy.mock.calls.flat().join(' ');
     expect(logged).not.toContain('948271');
     expect(logged).not.toContain('re_test_key');
+  });
+
+  it('defaults sender to GoScrap <no-reply@mail.zovial.in> when EMAIL_FROM is unset', async () => {
+    mockSend.mockResolvedValueOnce({ data: { id: 're_msg_456' }, error: null });
+    const service = new EmailService(
+      makeConfig({ RESEND_API_KEY: 're_test_key' }),
+    );
+    await service.sendOtpEmail({
+      to: 'agent@example.com',
+      otp: '654321',
+      purpose: 'AGENT_REGISTER',
+      expiresMinutes: 5,
+    });
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: 'GoScrap <no-reply@mail.zovial.in>',
+        subject: 'GoScrap – Your Email Verification Code',
+      }),
+    );
   });
 
   it('throws ServiceUnavailableException when Resend returns an API error', async () => {

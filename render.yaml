@@ -40,7 +40,7 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
-        sync: false
+        value: GoScrap <no-reply@mail.zovial.in>
       - key: OTP_EXPIRY_MINUTES
         value: 5
       - key: OTP_TTL_SECONDS

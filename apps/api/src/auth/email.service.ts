@@ -55,7 +55,9 @@ export class EmailService {
     const fromAddress =
       this.config.get<string>('EMAIL_FROM', '').trim() ||
       this.config.get<string>('SMTP_FROM', '').trim() ||
-      (smtpUser ? `GoScrap <${smtpUser}>` : 'GoScrap <no-reply@goscrap.in>');
+      (smtpUser
+        ? `GoScrap <${smtpUser}>`
+        : 'GoScrap <no-reply@mail.zovial.in>');
 
     // Prefer HTTPS Resend API (port 443; works on Render Free where SMTP ports 25/465/587 are blocked).
     if (resendKey) {
@@ -116,35 +118,61 @@ export class EmailService {
   async sendOtpEmail(params: SendOtpEmailParams): Promise<void> {
     const actionLabel =
       params.purpose === 'AGENT_REGISTER'
-        ? 'verify your Pickup Agent application'
+        ? 'Pickup Agent registration'
         : params.purpose === 'REGISTER'
-          ? 'complete Customer registration'
-          : 'sign in';
+          ? 'Customer registration'
+          : 'account sign-in';
     const greeting = params.recipientName?.trim()
-      ? `Hi ${params.recipientName.trim()},`
+      ? `Hello ${params.recipientName.trim()},`
       : 'Hello,';
-    const subject = 'GoScrap Verification Code';
+    const subject = 'GoScrap – Your Email Verification Code';
     const text = [
       greeting,
       '',
-      `Your 6-digit GoScrap verification code to ${actionLabel} is: ${params.otp}`,
+      'Welcome to GoScrap!',
+      `Thank you for registering with us for your ${actionLabel}.`,
       '',
-      `This code expires in ${params.expiresMinutes} minutes and can only be used once.`,
-      'Never share this verification code with anyone.',
+      'Your email verification code is:',
+      params.otp,
+      '',
+      `This verification code expires in ${params.expiresMinutes} minutes.`,
+      '',
+      'Security information:',
+      'Do not share this code with anyone.',
+      'GoScrap support will never ask you for your OTP.',
       'If you did not request this code, please ignore this email.',
+      '',
+      'Thank you,',
+      'GoScrap Team',
     ].join('\n');
 
     const html = `
-      <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-        <h2 style="color: #15803d; margin-top: 0;">GoScrap Verification</h2>
-        <p style="color: #1e293b;">${greeting}</p>
-        <p style="color: #334155;">Use the one-time verification code below to ${actionLabel}:</p>
-        <div style="font-size: 30px; font-weight: bold; letter-spacing: 6px; color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 14px; text-align: center; margin: 20px 0;">
-          ${params.otp}
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<body style="margin:0;padding:16px;background-color:#ffffff;font-family:Arial,Helvetica,sans-serif;color:#111827;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background-color:#ffffff;border:1px solid #e5e7eb;border-radius:12px;">
+    <tr>
+      <td style="padding:24px;">
+        <p style="margin:0 0 4px 0;font-size:12px;font-weight:700;letter-spacing:1.2px;color:#15803d;text-transform:uppercase;">GO SCRAP</p>
+        <h2 style="margin:0 0 16px 0;font-size:20px;line-height:1.3;color:#111827;">Email Verification Code</h2>
+        <p style="margin:0 0 10px 0;font-size:15px;line-height:1.5;color:#1f2937;">${greeting}</p>
+        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.5;color:#374151;">Welcome to GoScrap! Thank you for registering with us for your ${actionLabel}.</p>
+        <p style="margin:0 0 8px 0;font-size:14px;color:#374151;">Your email verification code is:</p>
+        <div style="margin:14px 0 18px 0;padding:16px;background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;text-align:center;">
+          <span style="font-size:32px;font-weight:700;letter-spacing:8px;color:#166534;">${params.otp}</span>
         </div>
-        <p style="color: #475569; font-size: 13px;">This code expires in <strong>${params.expiresMinutes} minutes</strong> and can only be used once. Never share it with anyone.</p>
-      </div>
-    `.trim();
+        <p style="margin:0 0 16px 0;font-size:14px;line-height:1.5;color:#1f2937;">This verification code expires in <strong>${params.expiresMinutes} minutes</strong>.</p>
+        <div style="padding:12px 14px;background-color:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;">
+          <p style="margin:0 0 6px 0;font-size:13px;font-weight:700;color:#111827;">Security information:</p>
+          <p style="margin:0;font-size:13px;line-height:1.5;color:#4b5563;">Do not share this code with anyone. GoScrap support will never ask you for your OTP. If you did not request this code, please ignore this email.</p>
+        </div>
+        <p style="margin:18px 0 0 0;font-size:14px;line-height:1.5;color:#374151;">Thank you,<br /><strong>GoScrap Team</strong></p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
 
     await this.sendEmail({
       to: params.to,

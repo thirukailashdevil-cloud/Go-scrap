@@ -230,6 +230,14 @@ export class AuthService {
       data: { usedAt: now },
     });
 
+    // Safe background cleanup of stale OTP rows expired >24h ago (preserves active 15m rate-limit counts).
+    if ((this.prisma.emailOtp as any).deleteMany) {
+      const staleCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      await this.prisma.emailOtp
+        .deleteMany({ where: { expiresAt: { lt: staleCutoff } } })
+        .catch(() => undefined);
+    }
+
     const record = await this.prisma.emailOtp.create({
       data: {
         email,
