@@ -2,13 +2,9 @@ package com.zovial.goscrap.ui.auth
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Recycling
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,9 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.zovial.goscrap.R
 import com.zovial.goscrap.core.theme.GoScrapColors
 import kotlinx.coroutines.delay
 
@@ -53,33 +50,13 @@ fun SplashScreen(
                 .alpha(alpha),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
+            Image(
+                painter = painterResource(R.drawable.goscrap_brand_logo),
+                contentDescription = "GO SCRAP Universal Recycling Solutions",
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .size(88.dp)
-                    .clip(CircleShape)
-                    .background(GoScrapColors.EcoGreenMutedBg)
-                    .border(1.5.dp, GoScrapColors.EcoGreen, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Recycling,
-                    contentDescription = "GO SCRAP",
-                    tint = GoScrapColors.EcoGreen,
-                    modifier = Modifier.size(48.dp),
-                )
-            }
-            Spacer(Modifier.height(20.dp))
-            Text(
-                text = "GO SCRAP",
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "UNIVERSAL RECYCLING SOLUTIONS",
-                style = MaterialTheme.typography.labelMedium,
-                color = GoScrapColors.EcoGreen,
+                    .widthIn(max = 260.dp)
+                    .fillMaxWidth(0.70f),
             )
             Spacer(Modifier.height(24.dp))
             LinearProgressIndicator(

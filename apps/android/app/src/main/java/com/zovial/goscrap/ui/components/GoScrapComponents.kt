@@ -1,5 +1,6 @@
 package com.zovial.goscrap.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Recycling
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,11 +17,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.zovial.goscrap.R
 import com.zovial.goscrap.core.theme.GoScrapColors
 
 @Composable
@@ -34,11 +36,11 @@ fun GoScrapBrandMark(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Recycling,
+        Image(
+            painter = painterResource(R.drawable.goscrap_brand_emblem),
             contentDescription = "GO SCRAP",
-            tint = GoScrapColors.EcoGreen,
-            modifier = Modifier.size(26.dp),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(32.dp),
         )
         Text(
             text = "GO SCRAP",

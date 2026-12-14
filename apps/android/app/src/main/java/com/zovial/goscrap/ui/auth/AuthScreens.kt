@@ -2,6 +2,7 @@ package com.zovial.goscrap.ui.auth
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,7 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zovial.goscrap.BuildConfig
+import com.zovial.goscrap.R
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.ui.components.GoScrapBrandMark
 import kotlinx.coroutines.withTimeoutOrNull
@@ -93,8 +97,8 @@ fun LoginScreen(
         ) {
             Spacer(Modifier.height(10.dp))
 
-            // GO SCRAP Brand Header — long-pressing for 5 seconds opens discreet Admin Authentication
-            Row(
+            // GO SCRAP Brand Logo — long-pressing for 5 seconds opens discreet Admin Authentication
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(Unit) {
@@ -109,44 +113,16 @@ fun LoginScreen(
                             }
                         }
                     },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
+                Image(
+                    painter = painterResource(R.drawable.goscrap_brand_logo),
+                    contentDescription = "GO SCRAP Universal Recycling Solutions",
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFF22C55E), Color(0xFF15803D))),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Recycling,
-                        contentDescription = "GO SCRAP",
-                        tint = Color.White,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
-                Column {
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(SpanStyle(color = EcoDarkGreen, fontWeight = FontWeight.ExtraBold)) {
-                                append("GO ")
-                            }
-                            withStyle(SpanStyle(color = EcoLeafGreen, fontWeight = FontWeight.ExtraBold)) {
-                                append("SCRAP")
-                            }
-                        },
-                        fontSize = 27.sp,
-                        letterSpacing = 0.5.sp,
-                    )
-                    Text(
-                        text = "Reduce  •  Recycle  •  Reimagine",
-                        style = MaterialTheme.typography.labelMedium.copy(fontStyle = FontStyle.Italic),
-                        color = Color(0xFF334155),
-                    )
-                }
+                        .widthIn(max = 220.dp)
+                        .fillMaxWidth(0.58f),
+                )
             }
 
             Spacer(Modifier.height(28.dp))
