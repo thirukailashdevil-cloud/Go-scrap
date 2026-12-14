@@ -632,6 +632,7 @@ data class SendMessageRequestDto(
 data class AdminDashboardDto(
     val totalCustomers: Int = 0,
     val totalAgents: Int = 0,
+    val totalPickups: Int = 0,
     val pendingPickups: Int = 0,
     val activePickups: Int = 0,
     val completedPickups: Int = 0,

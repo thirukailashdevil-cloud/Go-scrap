@@ -16,6 +16,7 @@ export class AdminService {
     const [
       totalCustomers,
       totalAgents,
+      totalPickups,
       pendingPickups,
       activePickups,
       completedPickups,
@@ -27,6 +28,7 @@ export class AdminService {
     ] = await Promise.all([
       this.prisma.user.count({ where: { role: UserRole.CUSTOMER } }),
       this.prisma.user.count({ where: { role: UserRole.PICKUP_AGENT, isActive: true } }),
+      this.prisma.pickup.count(),
       this.prisma.pickup.count({ where: { status: PickupStatus.PENDING } }),
       this.prisma.pickup.count({
         where: {
@@ -60,6 +62,7 @@ export class AdminService {
     return {
       totalCustomers,
       totalAgents,
+      totalPickups,
       pendingPickups,
       activePickups,
       completedPickups,

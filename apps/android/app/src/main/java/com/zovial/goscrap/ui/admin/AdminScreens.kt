@@ -54,6 +54,7 @@ fun AdminDashboardScreen(
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                KpiCard("Total Pickups", uiState.dashboard.totalPickups.toString(), Modifier.weight(1f))
                 KpiCard("Pending Pickups", uiState.dashboard.pendingPickups.toString(), Modifier.weight(1f), GoScrapColors.WarningAmber)
                 KpiCard("Active Pickups", uiState.dashboard.activePickups.toString(), Modifier.weight(1f), GoScrapColors.InfoBlue)
             }
