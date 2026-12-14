@@ -4,6 +4,11 @@ import { NotificationType, Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  deactivateUserFcmDevice,
+  upsertUserFcmDevice,
+} from './device-token.helper';
+import { RegisterNotificationDeviceDto } from './notifications.dto';
 
 const INVALID_TOKEN_CODES = new Set([
   'messaging/registration-token-not-registered',
@@ -187,6 +192,16 @@ export class NotificationsService implements OnModuleInit {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+  }
+
+  /** Registers or refreshes an authenticated user's FCM device token. */
+  registerDevice(userId: string, dto: RegisterNotificationDeviceDto) {
+    return upsertUserFcmDevice(this.prisma, userId, dto);
+  }
+
+  /** Deactivates an authenticated user's FCM device token registration. */
+  deactivateDevice(userId: string, deviceId?: string, fcmToken?: string) {
+    return deactivateUserFcmDevice(this.prisma, userId, deviceId, fcmToken);
   }
 
   async markRead(userId: string, id: string) {

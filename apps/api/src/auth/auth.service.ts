@@ -20,6 +20,10 @@ import {
   randomInt,
   timingSafeEqual,
 } from 'crypto';
+import {
+  deactivateUserFcmDevice,
+  upsertUserFcmDevice,
+} from '../notifications/device-token.helper';
 import { PrismaService } from '../prisma/prisma.service';
 import { STORAGE_SERVICE, StorageService } from '../storage/storage.interface';
 import { sanitizeSelfUser } from '../users/users.service';
@@ -797,77 +801,11 @@ export class AuthService {
   }
 
   async updateFcmToken(userId: string, dto: UpdateFcmTokenDto) {
-    const cleaned = dto.fcmToken.trim();
-    const deviceKey =
-      dto.deviceId?.trim() || (cleaned ? `token-${hashToken(cleaned).slice(0, 16)}` : '');
-
-    if (cleaned) {
-      // Remove this FCM token from any other account that previously owned this physical device
-      await Promise.all([
-        this.prisma.user.updateMany({
-          where: { fcmToken: cleaned, id: { not: userId } },
-          data: { fcmToken: null },
-        }),
-        this.prisma.userDevice.updateMany({
-          where: { fcmToken: cleaned, userId: { not: userId } },
-          data: { isActive: false, fcmToken: null },
-        }),
-      ]);
-    }
-
-    if (deviceKey) {
-      await this.prisma.userDevice.upsert({
-        where: { userId_deviceKey: { userId, deviceKey } },
-        update: {
-          fcmToken: cleaned || null,
-          deviceName: dto.deviceName?.trim() || undefined,
-          platform: dto.platform?.trim() || 'android',
-          isActive: Boolean(cleaned),
-          lastActiveAt: new Date(),
-        },
-        create: {
-          userId,
-          deviceKey,
-          deviceName: dto.deviceName?.trim() || null,
-          platform: dto.platform?.trim() || 'android',
-          fcmToken: cleaned || null,
-          isActive: Boolean(cleaned),
-        },
-      });
-    }
-
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { fcmToken: cleaned || null },
-    });
-
-    return { ok: true };
+    return upsertUserFcmDevice(this.prisma, userId, dto);
   }
 
   async deactivateDevice(userId: string, deviceId?: string, fcmToken?: string) {
-    const cleanedDevice = deviceId?.trim();
-    const cleanedToken = fcmToken?.trim();
-
-    if (cleanedDevice) {
-      await this.prisma.userDevice.updateMany({
-        where: { userId, deviceKey: cleanedDevice },
-        data: { isActive: false, fcmToken: null },
-      });
-    } else if (cleanedToken) {
-      await this.prisma.userDevice.updateMany({
-        where: { userId, fcmToken: cleanedToken },
-        data: { isActive: false, fcmToken: null },
-      });
-    }
-
-    if (cleanedToken) {
-      await this.prisma.user.updateMany({
-        where: { id: userId, fcmToken: cleanedToken },
-        data: { fcmToken: null },
-      });
-    }
-
-    return { ok: true };
+    return deactivateUserFcmDevice(this.prisma, userId, deviceId, fcmToken);
   }
 
   private async upsertDeviceIfProvided(

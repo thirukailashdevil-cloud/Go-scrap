@@ -98,6 +98,7 @@ class AuthRepository(
             user = resp.user,
         )
         persistAuth(auth)
+        registerAuthenticatedDevice()
         resp.user
     }
 
@@ -110,6 +111,9 @@ class AuthRepository(
         applicationDetails: String?,
         otp: String,
     ): Result<AgentRegistrationRequestDto> = runCatching {
+        if (password != confirmPassword) {
+            error("Password and Confirm Password do not match.")
+        }
         val otpResp = api.verifyOtp(
             VerifyOtpRequestDto(
                 email = email.trim(),
@@ -129,7 +133,6 @@ class AuthRepository(
                 email = email.trim(),
                 phone = phone.trim(),
                 password = password,
-                confirmPassword = confirmPassword,
                 applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
                 verificationToken = token,
             ),
@@ -144,16 +147,16 @@ class AuthRepository(
         confirmPassword: String,
         applicationDetails: String?,
     ): Result<AgentRegistrationRequestDto> = runCatching {
+        if (password != confirmPassword) {
+            error("Password and Confirm Password do not match.")
+        }
         api.submitAgentRegistrationRequest(
             CreateAgentRequestDto(
                 fullName = fullName.trim(),
                 email = email.trim(),
                 phone = phone.trim(),
                 password = password,
-                confirmPassword = confirmPassword,
                 applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
-                verificationToken = null,
-                otp = null,
             ),
         )
     }
@@ -175,6 +178,7 @@ class AuthRepository(
             ),
         )
         persistAuth(resp)
+        registerAuthenticatedDevice()
         resp.user
     }
 
@@ -197,6 +201,7 @@ class AuthRepository(
             error("Administrator privileges are required.")
         }
         persistAuth(resp)
+        registerAuthenticatedDevice()
         resp.user
     }
 
@@ -207,19 +212,16 @@ class AuthRepository(
         password: String,
         confirmPassword: String = password,
     ): Result<RegisterResponseDto> = runCatching {
-        val deviceId = sessionStore.getOrCreateDeviceId()
-        val fcmToken = fetchFcmTokenOrNull()
+        if (password != confirmPassword) {
+            error("Password and Confirm Password do not match.")
+        }
         val resp = api.register(
             RegisterRequestDto(
                 email = email.trim(),
                 password = password,
-                confirmPassword = confirmPassword,
                 fullName = name.trim(),
                 phone = phone.trim().ifBlank { null },
                 deviceInfo = deviceName(),
-                deviceId = deviceId,
-                deviceName = deviceName(),
-                fcmToken = fcmToken,
             ),
         )
         if (!resp.requiresOtpVerification && resp.accessToken.isNotBlank()) {
@@ -231,6 +233,7 @@ class AuthRepository(
                     user = resp.user,
                 ),
             )
+            registerAuthenticatedDevice()
         }
         resp
     }
@@ -302,28 +305,36 @@ class AuthRepository(
         user
     }
 
+    private suspend fun registerAuthenticatedDevice() {
+        val token = fetchFcmTokenOrNull() ?: return
+        updateFcmToken(token)
+    }
+
     suspend fun updateFcmToken(token: String) {
         if (token.isBlank()) return
         val session = sessionStore.current()
         if (!session.isLoggedIn) return
         val deviceId = sessionStore.getOrCreateDeviceId()
+        val payload = RegisterDeviceTokenRequestDto(
+            fcmToken = token,
+            deviceId = deviceId,
+            deviceName = deviceName(),
+        )
         runCatching {
-            api.registerDeviceToken(
-                RegisterDeviceTokenRequestDto(
-                    fcmToken = token,
-                    deviceId = deviceId,
-                    deviceName = deviceName(),
-                ),
-            )
+            api.registerNotificationDevice(payload)
         }.onFailure {
             runCatching {
-                api.updateFcmToken(
-                    UpdateFcmTokenRequestDto(
-                        fcmToken = token,
-                        deviceId = deviceId,
-                        deviceName = deviceName(),
-                    ),
-                )
+                api.registerDeviceToken(payload)
+            }.onFailure {
+                runCatching {
+                    api.updateFcmToken(
+                        UpdateFcmTokenRequestDto(
+                            fcmToken = token,
+                            deviceId = deviceId,
+                            deviceName = deviceName(),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -385,6 +396,7 @@ class AuthRepository(
     suspend fun logout() {
         val refresh = sessionStore.fastRefreshToken()
         val deviceId = sessionStore.getOrCreateDeviceId()
+        runCatching { api.unregisterNotificationDevice(deviceId) }
         runCatching { api.unregisterCurrentDeviceToken(deviceId) }
         runCatching {
             api.logout(

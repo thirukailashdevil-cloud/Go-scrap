@@ -114,13 +114,9 @@ data class RegisterResponseDto(
 data class RegisterRequestDto(
     val email: String,
     val password: String,
-    val confirmPassword: String? = null,
     val fullName: String,
     val phone: String? = null,
     val deviceInfo: String? = "Android",
-    val deviceId: String? = null,
-    val deviceName: String? = null,
-    val fcmToken: String? = null,
 )
 
 @Serializable
@@ -150,7 +146,6 @@ data class CreateAgentRequestDto(
     val email: String,
     val phone: String,
     val password: String,
-    val confirmPassword: String? = null,
     val applicationDetails: String? = null,
     val verificationToken: String? = null,
     val otp: String? = null,

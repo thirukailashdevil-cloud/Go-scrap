@@ -229,6 +229,12 @@ interface GoScrapApi {
     @GET("notifications")
     suspend fun listNotifications(): List<NotificationDto>
 
+    @POST("notifications/devices/register")
+    suspend fun registerNotificationDevice(@Body body: RegisterDeviceTokenRequestDto): OkResponseDto
+
+    @DELETE("notifications/devices/current")
+    suspend fun unregisterNotificationDevice(@Query("deviceId") deviceId: String): OkResponseDto
+
     @PATCH("notifications/{id}/read")
     suspend fun markNotificationRead(@Path("id") id: String): OkResponseDto
 
