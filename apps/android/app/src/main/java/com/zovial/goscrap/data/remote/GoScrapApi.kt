@@ -11,6 +11,9 @@ interface GoScrapApi {
     suspend fun health(): HealthResponseDto
 
     // --- Auth & Profile ---
+    @GET("auth/config")
+    suspend fun authConfig(): AuthConfigResponseDto
+
     @POST("auth/send-otp")
     suspend fun sendOtp(@Body body: SendOtpRequestDto): SendOtpResponseDto
 
@@ -21,7 +24,7 @@ interface GoScrapApi {
     suspend fun verifyOtp(@Body body: VerifyOtpRequestDto): OtpVerifyResponseDto
 
     @POST("auth/register")
-    suspend fun register(@Body body: RegisterRequestDto): SendOtpResponseDto
+    suspend fun register(@Body body: RegisterRequestDto): RegisterResponseDto
 
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): AuthResponseDto

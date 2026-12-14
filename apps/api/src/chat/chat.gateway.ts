@@ -66,6 +66,15 @@ export class ChatGateway
         secret: this.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret'),
       });
 
+      const activeUser = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, isActive: true },
+      });
+      if (!activeUser || !activeUser.isActive) {
+        client.disconnect(true);
+        return;
+      }
+
       client.data.userId = payload.sub;
       await client.join(`user:${payload.sub}`);
 
@@ -143,9 +152,13 @@ export class ChatGateway
   ) {
     const userId = client.data.userId as string | undefined;
     if (!userId || !data?.conversationId) return { ok: false };
-    await this.chatService.ensureParticipant(data.conversationId, userId);
-    await client.join(`conv:${data.conversationId}`);
-    return { ok: true };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      await client.join(`conv:${data.conversationId}`);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
   }
 
   @SubscribeMessage('send_message')
@@ -163,17 +176,21 @@ export class ChatGateway
     if (!userId || !data?.conversationId || !data?.body) {
       return { ok: false };
     }
-    const dto: SendMessageDto = {
-      body: data.body,
-      clientMsgId: data.clientMsgId,
-      replyToId: data.replyToId,
-    };
-    const msg = await this.chatService.sendMessage(
-      userId,
-      data.conversationId,
-      dto,
-    );
-    return { ok: true, message: msg };
+    try {
+      const dto: SendMessageDto = {
+        body: data.body,
+        clientMsgId: data.clientMsgId,
+        replyToId: data.replyToId,
+      };
+      const msg = await this.chatService.sendMessage(
+        userId,
+        data.conversationId,
+        dto,
+      );
+      return { ok: true, message: msg };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to send message' };
+    }
   }
 
   @SubscribeMessage('typing')
@@ -183,13 +200,17 @@ export class ChatGateway
   ) {
     const userId = client.data.userId as string | undefined;
     if (!userId || !data?.conversationId) return { ok: false };
-    await this.chatService.ensureParticipant(data.conversationId, userId);
-    client.to(`conv:${data.conversationId}`).emit('typing_update', {
-      conversationId: data.conversationId,
-      userId,
-      isTyping: data.isTyping !== false,
-    });
-    return { ok: true };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('typing_update', {
+        conversationId: data.conversationId,
+        userId,
+        isTyping: data.isTyping !== false,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
   }
 
   @SubscribeMessage('mark_delivered')
@@ -199,10 +220,14 @@ export class ChatGateway
   ) {
     const userId = client.data.userId as string | undefined;
     if (!userId || !data?.conversationId) return { ok: false };
-    return this.chatService.markConversationDelivered(
-      userId,
-      data.conversationId,
-    );
+    try {
+      return await this.chatService.markConversationDelivered(
+        userId,
+        data.conversationId,
+      );
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
   }
 
   @SubscribeMessage('mark_read')
@@ -212,6 +237,13 @@ export class ChatGateway
   ) {
     const userId = client.data.userId as string | undefined;
     if (!userId || !data?.conversationId) return { ok: false };
-    return this.chatService.markConversationRead(userId, data.conversationId);
+    try {
+      return await this.chatService.markConversationRead(
+        userId,
+        data.conversationId,
+      );
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
   }
 }

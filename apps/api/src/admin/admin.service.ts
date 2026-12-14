@@ -21,6 +21,8 @@ export class AdminService {
       completedPickups,
       openComplaints,
       pendingAgentRequests,
+      approvedAgentRequests,
+      rejectedAgentRequests,
       verifiedAgg,
     ] = await Promise.all([
       this.prisma.user.count({ where: { role: UserRole.CUSTOMER } }),
@@ -43,6 +45,12 @@ export class AdminService {
       this.prisma.agentRegistrationRequest.count({
         where: { status: AgentRequestStatus.PENDING },
       }),
+      this.prisma.agentRegistrationRequest.count({
+        where: { status: AgentRequestStatus.APPROVED },
+      }),
+      this.prisma.agentRegistrationRequest.count({
+        where: { status: AgentRequestStatus.REJECTED },
+      }),
       this.prisma.pickup.aggregate({
         where: { status: PickupStatus.COMPLETED },
         _sum: { verifiedTotalWeightKg: true, finalAssessedValueInr: true },
@@ -57,6 +65,8 @@ export class AdminService {
       completedPickups,
       openComplaints,
       pendingAgentRequests,
+      approvedAgentRequests,
+      rejectedAgentRequests,
       totalVerifiedWeightKg: verifiedAgg._sum.verifiedTotalWeightKg ?? 0,
       totalAssessedValueInr: verifiedAgg._sum.finalAssessedValueInr ?? 0,
     };
@@ -68,33 +78,19 @@ export class AdminService {
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
+        goScrapId: true,
         email: true,
         fullName: true,
         phone: true,
         role: true,
         avatarUrl: true,
         isActive: true,
+        isEmailVerified: true,
         isOnline: true,
         lastSeenAt: true,
         createdAt: true,
       },
     });
-  }
-
-  private async generateNextGoScrapId(): Promise<string> {
-    const existing = await this.prisma.user.findMany({
-      where: { goScrapId: { startsWith: 'GS-' } },
-      select: { goScrapId: true },
-    });
-    let maxNum = 100000;
-    for (const row of existing) {
-      const match = /^GS-(\d+)$/.exec(row.goScrapId ?? '');
-      if (match) {
-        const n = Number(match[1]);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-    return `GS-${maxNum + 1}`;
   }
 
   async createStaffUser(adminId: string, dto: CreateStaffUserDto) {
@@ -104,7 +100,6 @@ export class AdminService {
       throw new ConflictException('Email is already registered');
     }
     const passwordHash = await bcrypt.hash(dto.password, 10);
-    const goScrapId = await this.generateNextGoScrapId();
     const created = await this.prisma.user.create({
       data: {
         email,
@@ -112,7 +107,6 @@ export class AdminService {
         fullName: dto.fullName.trim(),
         phone: dto.phone?.trim() || null,
         role: dto.role,
-        goScrapId,
         isEmailVerified: true,
       },
       select: {

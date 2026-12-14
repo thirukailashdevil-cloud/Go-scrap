@@ -71,6 +71,13 @@ fun AdminDashboardScreen(
                 KpiCard("Open Tickets", uiState.dashboard.openComplaints.toString(), Modifier.weight(1f), GoScrapColors.ErrorCoral)
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                KpiCard("Pending Req", uiState.dashboard.pendingAgentRequests.toString(), Modifier.weight(1f), GoScrapColors.WarningAmber)
+                KpiCard("Approved Req", uiState.dashboard.approvedAgentRequests.toString(), Modifier.weight(1f), GoScrapColors.EcoGreen)
+                KpiCard("Rejected Req", uiState.dashboard.rejectedAgentRequests.toString(), Modifier.weight(1f), GoScrapColors.ErrorCoral)
+            }
+        }
 
         item {
             Card(

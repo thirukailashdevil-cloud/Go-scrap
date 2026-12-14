@@ -15,7 +15,50 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
   } as any;
   const mockStorage = {} as any;
 
-  it('register() validates confirmPassword and delegates to OTP without inserting an unverified User row', async () => {
+  it('register() creates active CUSTOMER directly with isEmailVerified=false when REGISTRATION_OTP_REQUIRED=false', async () => {
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(async ({ data }: any) => ({
+          id: 'cust-p1',
+          goScrapId: 'GS-100010',
+          ...data,
+          createdAt: new Date(),
+        })),
+      },
+      agentRegistrationRequest: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      refreshToken: { create: jest.fn() },
+    };
+    const emailService = {
+      sendOtpEmail: jest.fn(),
+    } as unknown as EmailService;
+
+    const service = new AuthService(
+      prisma,
+      mockJwt,
+      mockConfig,
+      emailService,
+      mockStorage,
+    );
+
+    const res: any = await service.register({
+      email: 'phase1@goscrap.in',
+      fullName: 'Phase One Customer',
+      phone: '+919876543210',
+      password: 'Password@123',
+      confirmPassword: 'Password@123',
+    });
+
+    expect(res.requiresOtpVerification).toBe(false);
+    expect(res.accessToken).toBe('jwt-token');
+    expect(res.user.role).toBe(UserRole.CUSTOMER);
+    expect(res.user.isEmailVerified).toBe(false);
+    expect(emailService.sendOtpEmail).not.toHaveBeenCalled();
+  });
+
+  it('register() validates confirmPassword and delegates to OTP when REGISTRATION_OTP_REQUIRED=true', async () => {
     const prisma: any = {
       emailOtp: {
         count: jest.fn().mockResolvedValue(0),
@@ -35,10 +78,16 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
       sendOtpEmail: jest.fn().mockResolvedValue(undefined),
     } as unknown as EmailService;
 
+    const otpRequiredConfig = {
+      get: jest.fn((key: string, fallback: string) =>
+        key === 'REGISTRATION_OTP_REQUIRED' ? 'true' : fallback,
+      ),
+    } as any;
+
     const service = new AuthService(
       prisma,
       mockJwt,
-      mockConfig,
+      otpRequiredConfig,
       emailService,
       mockStorage,
     );
@@ -100,6 +149,19 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
       'Your Agent registration request was not approved. Please contact the administrator.',
     );
 
+    const otpRequiredConfig = {
+      get: jest.fn((key: string, fallback: string) =>
+        key === 'REGISTRATION_OTP_REQUIRED' ? 'true' : fallback,
+      ),
+    } as any;
+    const otpService = new AuthService(
+      prisma,
+      mockJwt,
+      otpRequiredConfig,
+      {} as EmailService,
+      mockStorage,
+    );
+
     const hash = await bcrypt.hash('Password@123', 4);
     prisma.user.findUnique.mockResolvedValueOnce({
       id: 'u-unverified',
@@ -110,8 +172,33 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
       isEmailVerified: false,
     });
     await expect(
-      service.login({ email: 'u@goscrap.in', password: 'Password@123' }),
+      otpService.login({ email: 'u@goscrap.in', password: 'Password@123' }),
     ).rejects.toThrow(ForbiddenException);
+
+    // In Phase 1 (REGISTRATION_OTP_REQUIRED=false), unverified customer can log in
+    prisma.user.findUnique.mockResolvedValueOnce({
+      id: 'u-phase1',
+      email: 'p1@goscrap.in',
+      fullName: 'Phase 1',
+      goScrapId: 'GS-100011',
+      passwordHash: hash,
+      role: UserRole.CUSTOMER,
+      isActive: true,
+      isEmailVerified: false,
+    });
+    prisma.user.update = jest.fn().mockResolvedValue({
+      id: 'u-phase1',
+      email: 'p1@goscrap.in',
+      fullName: 'Phase 1',
+      goScrapId: 'GS-100011',
+      role: UserRole.CUSTOMER,
+      isActive: true,
+      isEmailVerified: false,
+    });
+    prisma.refreshToken = { create: jest.fn() };
+    const p1Res = await service.login({ email: 'p1@goscrap.in', password: 'Password@123' });
+    expect(p1Res.accessToken).toBe('jwt-token');
+    expect(p1Res.user.isEmailVerified).toBe(false);
   });
 
   it('adminLogin() authenticates ADMIN by username (Nithu) and issues JWT', async () => {
@@ -172,10 +259,16 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
       sendOtpEmail: jest.fn(),
     } as unknown as EmailService;
 
+    const otpRequiredConfig = {
+      get: jest.fn((key: string, fallback: string) =>
+        key === 'REGISTRATION_OTP_REQUIRED' ? 'true' : fallback,
+      ),
+    } as any;
+
     const service = new AuthService(
       prisma,
       mockJwt,
-      mockConfig,
+      otpRequiredConfig,
       emailService,
       mockStorage,
     );

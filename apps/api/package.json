@@ -13,6 +13,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "tsx prisma/seed.ts",
     "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
+    "admin:create": "tsx prisma/admin-create.ts",
     "test": "jest",
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },

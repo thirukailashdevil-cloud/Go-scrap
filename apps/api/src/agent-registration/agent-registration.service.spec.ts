@@ -46,12 +46,25 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
     jest.clearAllMocks();
   });
 
-  it('requires Email OTP verification before creating a PENDING agent request', async () => {
+  it('requires Email OTP verification before creating a PENDING agent request when REGISTRATION_OTP_REQUIRED=true', async () => {
     const prisma: any = {
       user: { findUnique: jest.fn().mockResolvedValue(null) },
       agentRegistrationRequest: { findFirst: jest.fn().mockResolvedValue(null) },
     };
-    const service = makeService(prisma);
+    const otpConfig = {
+      get: jest.fn((key: string, fallback: string) =>
+        key === 'REGISTRATION_OTP_REQUIRED' ? 'true' : fallback,
+      ),
+    } as any;
+    const service = new AgentRegistrationService(
+      prisma,
+      mockJwt,
+      otpConfig,
+      mockNotifications,
+      mockAudit,
+      mockEmailService,
+      mockChatService,
+    );
 
     await expect(
       service.submitRequest({
@@ -61,6 +74,46 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
         password: 'Password@123',
       }),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('allows Phase 1 PENDING agent request without OTP when REGISTRATION_OTP_REQUIRED=false (emailVerified=false)', async () => {
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ id: 'admin-1' }]),
+        create: jest.fn(),
+      },
+      agentRegistrationRequest: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(async ({ data }: any) => ({
+          id: 'req-p1',
+          ...data,
+          submittedAt: new Date('2026-12-14T10:00:00Z'),
+          createdAt: new Date('2026-12-14T10:00:00Z'),
+          updatedAt: new Date('2026-12-14T10:00:00Z'),
+        })),
+      },
+    };
+
+    const service = makeService(prisma);
+    const created = await service.submitRequest({
+      fullName: 'Phase One Agent',
+      email: 'phase1-agent@example.com',
+      phone: '+919876543210',
+      password: 'Password@123',
+      confirmPassword: 'Password@123',
+      applicationDetails: 'Cargo van • South Chennai',
+    });
+
+    expect(created.status).toBe(AgentRequestStatus.PENDING);
+    expect(created.emailVerified).toBe(false);
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(mockNotifications.notifyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'admin-1',
+        type: NotificationType.AGENT_REGISTRATION_REQUEST,
+      }),
+    );
   });
 
   it('creates PENDING agent request, never creates User yet, and notifies active Admins via DB + FCM + Socket.IO', async () => {
@@ -242,5 +295,51 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
     await expect(
       service.rejectRequest('admin-1', 'missing-id', 'ok reason'),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('approves Phase 1 PENDING agent request (emailVerified=false) when REGISTRATION_OTP_REQUIRED=false', async () => {
+    const hash = await bcrypt.hash('Password@123', 4);
+    const tx: any = {
+      agentRegistrationRequest: {
+        findUnique: jest.fn(async () => ({
+          id: 'req-p1',
+          fullName: 'Phase 1 Agent',
+          email: 'p1agent@example.com',
+          phone: '+919876543210',
+          passwordHash: hash,
+          emailVerified: false,
+          status: AgentRequestStatus.PENDING,
+        })),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+        update: jest.fn(async ({ data }: any) => ({
+          id: 'req-p1',
+          fullName: 'Phase 1 Agent',
+          email: 'p1agent@example.com',
+          phone: '+919876543210',
+          emailVerified: false,
+          status: AgentRequestStatus.APPROVED,
+          createdUserId: data.createdUserId,
+          reviewedById: 'admin-1',
+          submittedAt: new Date(),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })),
+      },
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn(async ({ data }: any) => ({
+          id: 'agent-p1',
+          goScrapId: 'GS-100012',
+          ...data,
+          createdAt: new Date(),
+        })),
+      },
+      auditLog: { create: jest.fn() },
+    };
+    const prisma: any = { $transaction: jest.fn(async (cb: any) => cb(tx)) };
+    const service = makeService(prisma);
+    const res = await service.approveRequest('admin-1', 'req-p1');
+    expect(res.agentUser.role).toBe(UserRole.PICKUP_AGENT);
+    expect(res.agentUser.isEmailVerified).toBe(false);
   });
 });

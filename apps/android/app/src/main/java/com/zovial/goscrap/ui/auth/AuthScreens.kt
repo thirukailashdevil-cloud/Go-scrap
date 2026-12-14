@@ -695,6 +695,7 @@ fun AdminAuthScreen(
 fun RegisterScreen(
     state: AuthUiState,
     onSelectRole: (String) -> Unit,
+    onDirectRegister: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String) -> Unit,
     onSendRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String) -> Unit,
     onVerifyRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String, otp: String) -> Unit,
     onCheckAgentStatus: (email: String) -> Unit,
@@ -748,9 +749,17 @@ fun RegisterScreen(
                 state.otpSentForRegister ->
                     "Enter the 6-digit verification code sent to ${state.pendingEmail}."
                 isAgentRole ->
-                    "Verify your email OTP and submit an Agent registration request for Administrator review."
+                    if (state.registrationOtpRequired) {
+                        "Verify your email OTP and submit an Agent registration request for Administrator review."
+                    } else {
+                        "Submit your Pickup Agent application for Administrator review and approval."
+                    }
                 else ->
-                    "Complete your profile and verify your email OTP to receive your unique GoScrap Customer ID."
+                    if (state.registrationOtpRequired) {
+                        "Complete your profile and verify your email OTP to receive your unique GoScrap Customer ID."
+                    } else {
+                        "Complete your profile to receive your unique GoScrap Customer ID."
+                    }
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -986,7 +995,7 @@ fun RegisterScreen(
                             applicationDetails,
                             otp,
                         )
-                    } else {
+                    } else if (state.registrationOtpRequired) {
                         onSendRegisterOtp(
                             state.registrationRole,
                             name,
@@ -994,6 +1003,16 @@ fun RegisterScreen(
                             phone,
                             password,
                             confirmPassword,
+                        )
+                    } else {
+                        onDirectRegister(
+                            state.registrationRole,
+                            name,
+                            email,
+                            phone,
+                            password,
+                            confirmPassword,
+                            applicationDetails,
                         )
                     }
                 },
@@ -1014,7 +1033,9 @@ fun RegisterScreen(
                         text = when {
                             state.otpSentForRegister && isAgentRole -> "VERIFY OTP & SUBMIT APPLICATION"
                             state.otpSentForRegister -> "VERIFY & CREATE ACCOUNT"
-                            else -> "SEND VERIFICATION OTP"
+                            state.registrationOtpRequired -> "SEND VERIFICATION OTP"
+                            isAgentRole -> "SUBMIT AGENT APPLICATION"
+                            else -> "CREATE CUSTOMER ACCOUNT"
                         },
                         fontWeight = FontWeight.Bold,
                     )

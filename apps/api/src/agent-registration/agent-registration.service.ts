@@ -93,10 +93,19 @@ export class AgentRegistrationService {
     return timingSafeEqual(a, b);
   }
 
+  private isRegistrationOtpRequired(): boolean {
+    return (
+      this.config
+        .get<string>('REGISTRATION_OTP_REQUIRED', 'false')
+        .trim()
+        .toLowerCase() === 'true'
+    );
+  }
+
   private async verifyEmailOwnership(
     email: string,
     dto: CreateAgentRequestDto,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (dto.verificationToken?.trim()) {
       let payload: any;
       try {
@@ -136,7 +145,7 @@ export class AgentRegistrationService {
           'Email OTP verification record not found.',
         );
       }
-      return;
+      return true;
     }
 
     if (dto.otp?.trim()) {
@@ -177,7 +186,11 @@ export class AgentRegistrationService {
       if (claim.count !== 1) {
         throw new BadRequestException('Verification code already used.');
       }
-      return;
+      return true;
+    }
+
+    if (!this.isRegistrationOtpRequired()) {
+      return false;
     }
 
     throw new BadRequestException(
@@ -220,7 +233,7 @@ export class AgentRegistrationService {
       );
     }
 
-    await this.verifyEmailOwnership(email, dto);
+    const emailVerified = await this.verifyEmailOwnership(email, dto);
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
@@ -234,7 +247,7 @@ export class AgentRegistrationService {
           passwordHash,
           applicationDetails: dto.applicationDetails?.trim() || null,
           status: AgentRequestStatus.PENDING,
-          emailVerified: true,
+          emailVerified,
         },
       });
     } catch (err: any) {
@@ -389,7 +402,7 @@ export class AgentRegistrationService {
             `Agent registration request is already ${current.status}.`,
           );
         }
-        if (!current.emailVerified) {
+        if (this.isRegistrationOtpRequired() && !current.emailVerified) {
           throw new BadRequestException(
             'Applicant email is not verified and cannot be approved.',
           );
@@ -432,7 +445,7 @@ export class AgentRegistrationService {
             phone: current.phone,
             passwordHash: current.passwordHash,
             role: UserRole.PICKUP_AGENT,
-            isEmailVerified: true,
+            isEmailVerified: current.emailVerified,
             isActive: true,
           },
           select: {

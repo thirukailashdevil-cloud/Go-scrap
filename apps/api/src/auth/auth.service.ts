@@ -50,6 +50,21 @@ export class AuthService {
     @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
 
+  private isRegistrationOtpRequired(): boolean {
+    return (
+      this.config
+        .get<string>('REGISTRATION_OTP_REQUIRED', 'false')
+        .trim()
+        .toLowerCase() === 'true'
+    );
+  }
+
+  getAuthConfig() {
+    return {
+      registrationOtpRequired: this.isRegistrationOtpRequired(),
+    };
+  }
+
   private hashOtp(email: string, purpose: OtpPurpose, otp: string): string {
     const secret = this.config.get<string>(
       'JWT_ACCESS_SECRET',
@@ -445,6 +460,18 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto, requestIp?: string) {
+    const email = dto.email.trim().toLowerCase();
+    const fullName = dto.fullName.trim();
+    if (fullName.length < 2) {
+      throw new BadRequestException('Full name must be at least 2 characters');
+    }
+    if (
+      dto.phone !== undefined &&
+      dto.phone.trim().length > 0 &&
+      dto.phone.replace(/\D/g, '').length < 7
+    ) {
+      throw new BadRequestException('Enter a valid mobile number');
+    }
     if (
       dto.confirmPassword !== undefined &&
       dto.password !== dto.confirmPassword
@@ -452,21 +479,71 @@ export class AuthService {
       throw new BadRequestException('Passwords do not match');
     }
 
-    const otpResult = await this.sendOtp(
-      {
-        email: dto.email,
-        purpose: OtpPurpose.REGISTER,
-        fullName: dto.fullName,
-        phone: dto.phone,
-        password: dto.password,
-        confirmPassword: dto.confirmPassword,
-      },
-      requestIp,
-    );
+    if (this.isRegistrationOtpRequired()) {
+      const otpResult = await this.sendOtp(
+        {
+          email,
+          purpose: OtpPurpose.REGISTER,
+          fullName,
+          phone: dto.phone,
+          password: dto.password,
+          confirmPassword: dto.confirmPassword,
+        },
+        requestIp,
+      );
 
+      return {
+        ...otpResult,
+        requiresOtpVerification: true,
+      };
+    }
+
+    const [existingUser, pendingAgent] = await Promise.all([
+      this.prisma.user.findUnique({ where: { email } }),
+      (this.prisma as any).agentRegistrationRequest?.findFirst
+        ? this.prisma.agentRegistrationRequest.findFirst({
+            where: { email, status: 'PENDING' },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (existingUser) {
+      throw new ConflictException('Email is already registered');
+    }
+    if (pendingAgent) {
+      throw new ConflictException(
+        'An Agent registration request for this email is already pending Admin approval',
+      );
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+    const now = new Date();
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        fullName,
+        phone: dto.phone?.trim() || null,
+        passwordHash,
+        role: UserRole.CUSTOMER,
+        // Truthful status: OTP is disabled in Phase 1, so email is NOT marked verified.
+        isEmailVerified: false,
+        isActive: true,
+        isOnline: true,
+        lastSeenAt: now,
+      },
+    });
+
+    await this.upsertDeviceIfProvided(user.id, {
+      deviceId: dto.deviceId,
+      deviceName: dto.deviceName || dto.deviceInfo,
+      fcmToken: dto.fcmToken,
+    });
+
+    const tokens = await this.issueTokens(user, dto.deviceInfo, dto.deviceId);
     return {
-      ...otpResult,
-      requiresOtpVerification: true,
+      ...tokens,
+      requiresOtpVerification: false,
     };
   }
 
@@ -504,7 +581,7 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    if (!user.isEmailVerified) {
+    if (this.isRegistrationOtpRequired() && !user.isEmailVerified) {
       throw new ForbiddenException(
         'Please verify your email OTP before signing in.',
       );

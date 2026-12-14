@@ -38,6 +38,10 @@ class AuthRepository(
         "${res.service} (${res.status})"
     }
 
+    suspend fun isRegistrationOtpRequired(): Boolean = runCatching {
+        api.authConfig().registrationOtpRequired
+    }.getOrDefault(false)
+
     suspend fun sendOtp(
         email: String,
         purpose: String,
@@ -132,6 +136,28 @@ class AuthRepository(
         )
     }
 
+    suspend fun submitAgentRequestWithoutOtp(
+        fullName: String,
+        email: String,
+        phone: String,
+        password: String,
+        confirmPassword: String,
+        applicationDetails: String?,
+    ): Result<AgentRegistrationRequestDto> = runCatching {
+        api.submitAgentRegistrationRequest(
+            CreateAgentRequestDto(
+                fullName = fullName.trim(),
+                email = email.trim(),
+                phone = phone.trim(),
+                password = password,
+                confirmPassword = confirmPassword,
+                applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
+                verificationToken = null,
+                otp = null,
+            ),
+        )
+    }
+
     suspend fun checkAgentRegistrationStatus(email: String): Result<AgentRegistrationStatusDto> =
         runCatching { api.getAgentRegistrationStatus(email.trim()) }
 
@@ -179,13 +205,15 @@ class AuthRepository(
         email: String,
         phone: String,
         password: String,
-    ): Result<SendOtpResponseDto> = runCatching {
+        confirmPassword: String = password,
+    ): Result<RegisterResponseDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()
-        api.register(
+        val resp = api.register(
             RegisterRequestDto(
                 email = email.trim(),
                 password = password,
+                confirmPassword = confirmPassword,
                 fullName = name.trim(),
                 phone = phone.trim().ifBlank { null },
                 deviceInfo = deviceName(),
@@ -194,6 +222,17 @@ class AuthRepository(
                 fcmToken = fcmToken,
             ),
         )
+        if (!resp.requiresOtpVerification && resp.accessToken.isNotBlank()) {
+            persistAuth(
+                AuthResponseDto(
+                    accessToken = resp.accessToken,
+                    refreshToken = resp.refreshToken,
+                    expiresIn = resp.expiresIn,
+                    user = resp.user,
+                ),
+            )
+        }
+        resp
     }
 
     suspend fun fetchProfile(): Result<UserDto> = runCatching {

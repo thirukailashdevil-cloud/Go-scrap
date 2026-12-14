@@ -93,9 +93,28 @@ data class VerifyOtpRequestDto(
 )
 
 @Serializable
+data class AuthConfigResponseDto(
+    val registrationOtpRequired: Boolean = false,
+)
+
+@Serializable
+data class RegisterResponseDto(
+    val requiresOtpVerification: Boolean = false,
+    val ok: Boolean = true,
+    val message: String = "",
+    val expiresInSeconds: Int = 300,
+    val resendCooldownSeconds: Int = 60,
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresIn: String = "",
+    val user: UserDto = UserDto(),
+)
+
+@Serializable
 data class RegisterRequestDto(
     val email: String,
     val password: String,
+    val confirmPassword: String? = null,
     val fullName: String,
     val phone: String? = null,
     val deviceInfo: String? = "Android",
@@ -618,6 +637,8 @@ data class AdminDashboardDto(
     val completedPickups: Int = 0,
     val openComplaints: Int = 0,
     val pendingAgentRequests: Int = 0,
+    val approvedAgentRequests: Int = 0,
+    val rejectedAgentRequests: Int = 0,
     val totalVerifiedWeightKg: Double = 0.0,
     val totalAssessedValueInr: Double = 0.0,
 )

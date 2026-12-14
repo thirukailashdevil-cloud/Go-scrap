@@ -341,6 +341,13 @@ class MainActivity : ComponentActivity() {
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
+                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details ->
+                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details) { userRole ->
+                                        navController.navigate(homeForRole(userRole)) {
+                                            popUpTo(Routes.LOGIN) { inclusive = true }
+                                        }
+                                    }
+                                },
                                 onSendRegisterOtp = { role, name, email, phone, pass, confirmPass ->
                                     authViewModel.sendRegisterOtp(role, name, email, phone, pass, confirmPass)
                                 },

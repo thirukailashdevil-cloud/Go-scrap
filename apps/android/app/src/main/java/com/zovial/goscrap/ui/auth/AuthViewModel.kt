@@ -25,6 +25,7 @@ data class AuthUiState(
     val otpSentForLogin: Boolean = false,
     val otpSentForRegister: Boolean = false,
     val registrationRole: String = "CUSTOMER",
+    val registrationOtpRequired: Boolean = false,
     val pendingEmail: String = "",
     val otpResendSecondsLeft: Int = 0,
     val prefillEmail: String = "",
@@ -50,7 +51,11 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.authRepository.checkHealth()
                 .onSuccess { msg ->
-                    _uiState.value = _uiState.value.copy(backendStatus = "Connected: $msg")
+                    val otpRequired = container.authRepository.isRegistrationOtpRequired()
+                    _uiState.value = _uiState.value.copy(
+                        backendStatus = "Connected: $msg",
+                        registrationOtpRequired = otpRequired,
+                    )
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
@@ -163,6 +168,90 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             error = null,
             infoMessage = null,
         )
+    }
+
+    fun submitDirectRegistration(
+        role: String,
+        name: String,
+        email: String,
+        phone: String,
+        password: String,
+        confirmPassword: String,
+        applicationDetails: String,
+        onCustomerSuccess: (UserRole) -> Unit,
+    ) {
+        val cleanedName = name.trim()
+        val cleanedEmail = email.trim()
+        val cleanedPhone = phone.trim()
+        val phoneDigits = cleanedPhone.filter { it.isDigit() }
+        when {
+            cleanedName.length < 2 ->
+                _uiState.value = _uiState.value.copy(error = "Full name must be at least 2 characters.")
+            cleanedEmail.isBlank() || !cleanedEmail.contains("@") ->
+                _uiState.value = _uiState.value.copy(error = "Enter a valid email address.")
+            phoneDigits.length < 10 ->
+                _uiState.value = _uiState.value.copy(error = "Enter a valid 10-digit mobile number.")
+            password.length < 6 ->
+                _uiState.value = _uiState.value.copy(error = "Password must be at least 6 characters.")
+            password != confirmPassword ->
+                _uiState.value = _uiState.value.copy(error = "Password and Confirm Password do not match.")
+            else -> viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = true,
+                    error = null,
+                    infoMessage = null,
+                    agentRequestSubmitted = null,
+                )
+                if (role == "PICKUP_AGENT") {
+                    container.authRepository.submitAgentRequestWithoutOtp(
+                        fullName = cleanedName,
+                        email = cleanedEmail,
+                        phone = cleanedPhone,
+                        password = password,
+                        confirmPassword = confirmPassword,
+                        applicationDetails = applicationDetails,
+                    ).onSuccess { req ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            agentRequestSubmitted = req,
+                            infoMessage = "Application submitted (${req.status}). Your Agent registration is awaiting Admin approval.",
+                        )
+                    }.onFailure { err ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            error = PbHelpers.parseErrorMessage(err, "Agent application submission failed"),
+                        )
+                    }
+                } else {
+                    container.authRepository.register(
+                        name = cleanedName,
+                        email = cleanedEmail,
+                        phone = cleanedPhone,
+                        password = password,
+                        confirmPassword = confirmPassword,
+                    ).onSuccess { res ->
+                        if (res.requiresOtpVerification) {
+                            _uiState.value = _uiState.value.copy(
+                                isLoading = false,
+                                registrationOtpRequired = true,
+                                otpSentForRegister = true,
+                                pendingEmail = cleanedEmail,
+                                infoMessage = res.message.ifBlank { "6-digit code sent to $cleanedEmail." },
+                            )
+                            startCooldown(res.resendCooldownSeconds)
+                        } else {
+                            _uiState.value = _uiState.value.copy(isLoading = false)
+                            onCustomerSuccess(UserRole.fromApi(res.user.role))
+                        }
+                    }.onFailure { err ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            error = PbHelpers.parseErrorMessage(err, "Customer registration failed"),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun sendRegisterOtp(

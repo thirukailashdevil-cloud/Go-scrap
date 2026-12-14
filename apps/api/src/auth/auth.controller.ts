@@ -43,6 +43,11 @@ export class AuthController {
     );
   }
 
+  @Get('config')
+  getAuthConfig() {
+    return this.authService.getAuthConfig();
+  }
+
   @Post('send-otp')
   sendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
     return this.authService.sendOtp(dto, this.extractClientIp(req));
