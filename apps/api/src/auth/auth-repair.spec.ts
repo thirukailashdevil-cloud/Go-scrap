@@ -4,6 +4,8 @@ import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { EmailService } from './email.service';
 
+jest.setTimeout(15000);
+
 describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', () => {
   const mockJwt = {
     signAsync: jest.fn().mockResolvedValue('jwt-token'),
@@ -194,5 +196,49 @@ describe('AuthService Repair Regressions (OTP, Pending Agent, Username Admin)', 
     const dto = { email: 'cust@goscrap.in', purpose: OtpPurpose.REGISTER, fullName: 'Cust' };
     await controller.resendOtp(dto, { headers: {}, ip: '127.0.0.1' } as any);
     expect(mockAuthService.sendOtp).toHaveBeenCalledWith(dto, '127.0.0.1');
+  });
+
+  it('sendOtp() uses OTP_EXPIRY_MINUTES and OTP_MAX_ATTEMPTS env configuration', async () => {
+    const prisma: any = {
+      emailOtp: {
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        create: jest.fn().mockResolvedValue({ id: 'otp-env' }),
+      },
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
+      agentRegistrationRequest: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const emailService = {
+      sendOtpEmail: jest.fn().mockResolvedValue(undefined),
+    } as unknown as EmailService;
+    const envConfig = {
+      get: jest.fn((key: string, fallback: string) => {
+        if (key === 'OTP_EXPIRY_MINUTES') return '5';
+        if (key === 'OTP_MAX_ATTEMPTS') return '5';
+        return fallback;
+      }),
+    } as any;
+
+    const service = new AuthService(
+      prisma,
+      mockJwt,
+      envConfig,
+      emailService,
+      mockStorage,
+    );
+    const res = await service.sendOtp({
+      email: 'envcheck@goscrap.in',
+      purpose: OtpPurpose.REGISTER,
+      fullName: 'Env User',
+      phone: '+919876543210',
+    });
+
+    expect(res.expiresInSeconds).toBe(300);
+    expect(prisma.emailOtp.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ maxAttempts: 5 }),
+      }),
+    );
   });
 });

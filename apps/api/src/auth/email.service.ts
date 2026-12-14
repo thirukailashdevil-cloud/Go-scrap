@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import { Resend } from 'resend';
 
 export interface SendOtpEmailParams {
   to: string;
@@ -29,11 +30,11 @@ export class EmailService {
   constructor(private readonly config: ConfigService) {}
 
   isConfigured(): boolean {
+    const resendKey = this.config.get<string>('RESEND_API_KEY', '').trim();
     const smtpHost = this.config.get<string>('SMTP_HOST', '').trim();
     const smtpUser = this.config.get<string>('SMTP_USER', '').trim();
     const smtpPass = this.config.get<string>('SMTP_PASS', '').trim();
-    const resendKey = this.config.get<string>('RESEND_API_KEY', '').trim();
-    return Boolean((smtpHost && smtpUser && smtpPass) || resendKey);
+    return Boolean(resendKey || (smtpHost && smtpUser && smtpPass));
   }
 
   private async sendEmail(params: {
@@ -43,6 +44,7 @@ export class EmailService {
     html: string;
     logLabel: string;
   }): Promise<void> {
+    const resendKey = this.config.get<string>('RESEND_API_KEY', '').trim();
     const smtpHost = this.config.get<string>('SMTP_HOST', '').trim();
     const smtpPort = Number(this.config.get<string>('SMTP_PORT', '465'));
     const smtpSecureRaw = this.config.get<string>('SMTP_SECURE', 'true');
@@ -50,10 +52,34 @@ export class EmailService {
       smtpSecureRaw.toLowerCase() === 'true' || smtpPort === 465;
     const smtpUser = this.config.get<string>('SMTP_USER', '').trim();
     const smtpPass = this.config.get<string>('SMTP_PASS', '').trim();
-    const resendKey = this.config.get<string>('RESEND_API_KEY', '').trim();
     const fromAddress =
+      this.config.get<string>('EMAIL_FROM', '').trim() ||
       this.config.get<string>('SMTP_FROM', '').trim() ||
       (smtpUser ? `GoScrap <${smtpUser}>` : 'GoScrap <no-reply@goscrap.in>');
+
+    // Prefer HTTPS Resend API (port 443; works on Render Free where SMTP ports 25/465/587 are blocked).
+    if (resendKey) {
+      const resend = new Resend(resendKey);
+      const { data, error } = await resend.emails.send({
+        from: fromAddress,
+        to: [params.to],
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      if (error) {
+        this.logger.error(
+          `Resend email delivery failed for ${params.logLabel}: ${error.message || 'unknown error'}`,
+        );
+        throw new ServiceUnavailableException(
+          `Failed to deliver verification email: ${error.message || 'Resend rejected the request'}`,
+        );
+      }
+      this.logger.log(
+        `Sent ${params.logLabel} email via Resend (messageId=${data?.id ?? 'unknown'}).`,
+      );
+      return;
+    }
 
     if (smtpHost && smtpUser && smtpPass) {
       const transporter = nodemailer.createTransport({
@@ -66,48 +92,24 @@ export class EmailService {
         },
       });
 
-      await transporter.sendMail({
+      const info = await transporter.sendMail({
         from: fromAddress,
         to: params.to,
         subject: params.subject,
         text: params.text,
         html: params.html,
       });
-      this.logger.log(`Sent ${params.logLabel} email via SMTP.`);
-      return;
-    }
-
-    if (resendKey) {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          to: [params.to],
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-      });
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        this.logger.error(`Transactional email delivery failed (${response.status})`);
-        throw new ServiceUnavailableException(
-          `Failed to deliver verification email (${response.status}): ${errText || response.statusText}`,
-        );
-      }
-      this.logger.log(`Sent ${params.logLabel} email via transactional HTTP API.`);
+      this.logger.log(
+        `Sent ${params.logLabel} email via SMTP (messageId=${info?.messageId ?? 'unknown'}).`,
+      );
       return;
     }
 
     this.logger.warn(
-      'Email OTP requested without SMTP_* or RESEND_API_KEY configured.',
+      'Email OTP requested without RESEND_API_KEY or SMTP_* configured.',
     );
     throw new ServiceUnavailableException(
-      'Email OTP service is not configured on the server. Set SMTP_HOST, SMTP_USER, SMTP_PASS (or RESEND_API_KEY) in environment variables.',
+      'Email OTP service is not configured on the server. Set RESEND_API_KEY and EMAIL_FROM in environment variables.',
     );
   }
 

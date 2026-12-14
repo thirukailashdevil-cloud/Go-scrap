@@ -70,10 +70,27 @@ export class AuthService {
   async sendOtp(dto: SendOtpDto, requestIp?: string) {
     const email = dto.email.trim().toLowerCase();
     const purpose = dto.purpose;
-    const ttlSeconds = Number(this.config.get<string>('OTP_TTL_SECONDS', '300'));
-    const cooldownSeconds = Number(
+    const expiryMinutesRaw = this.config.get<string>('OTP_EXPIRY_MINUTES', '').trim();
+    const parsedMinutes = Number(expiryMinutesRaw);
+    const parsedTtl = Number(this.config.get<string>('OTP_TTL_SECONDS', '300'));
+    const ttlSeconds =
+      expiryMinutesRaw && Number.isFinite(parsedMinutes) && parsedMinutes > 0
+        ? Math.round(parsedMinutes * 60)
+        : Number.isFinite(parsedTtl) && parsedTtl > 0
+          ? parsedTtl
+          : 300;
+    const cooldownRaw = Number(
       this.config.get<string>('OTP_RESEND_COOLDOWN_SECONDS', '60'),
     );
+    const cooldownSeconds =
+      Number.isFinite(cooldownRaw) && cooldownRaw >= 0 ? cooldownRaw : 60;
+    const maxAttemptsRaw = Number(
+      this.config.get<string>('OTP_MAX_ATTEMPTS', '5'),
+    );
+    const maxAttempts =
+      Number.isFinite(maxAttemptsRaw) && maxAttemptsRaw >= 1
+        ? Math.round(maxAttemptsRaw)
+        : 5;
     const now = new Date();
     const windowStart = new Date(now.getTime() - 15 * 60 * 1000);
 
@@ -218,6 +235,7 @@ export class AuthService {
         email,
         purpose,
         otpHash,
+        maxAttempts,
         pendingName: recipientName ?? null,
         pendingPhone: dto.phone?.trim() || null,
         pendingPasswordHash,
