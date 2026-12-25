@@ -85,6 +85,38 @@ export class MuteConversationDto {
   mutedUntil?: string | null;
 }
 
+export class PinConversationDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isPinned: boolean;
+}
+
+export class ArchiveConversationDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isArchived: boolean;
+}
+
+export class EditMessageDto {
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  body: string;
+}
+
+export class ToggleReactionDto {
+  @ApiProperty({ example: '👍' })
+  @IsString()
+  @MinLength(1)
+  emoji: string;
+}
+
+export class ForwardMessageDto {
+  @ApiProperty()
+  @IsUUID()
+  targetConversationId: string;
+}
+
 export class RegisterDeviceTokenDto {
   @ApiProperty()
   @IsString()

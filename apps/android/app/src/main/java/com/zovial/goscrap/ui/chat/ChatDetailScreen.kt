@@ -1,9 +1,17 @@
 package com.zovial.goscrap.ui.chat
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zovial.goscrap.GoScrapApp
+import com.zovial.goscrap.data.remote.dto.ChatReactionDto
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,6 +96,33 @@ fun ChatDetailScreen(
     var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraVideoUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraMode by remember { mutableStateOf<String?>(null) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var messageSearchQuery by remember { mutableStateOf("") }
+    var editingTarget by remember { mutableStateOf<MessageEntity?>(null) }
+    var forwardingTarget by remember { mutableStateOf<MessageEntity?>(null) }
+    var showChatSettings by remember { mutableStateOf(false) }
+    var showStarredDialog by remember { mutableStateOf(false) }
+    var starredMessages by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
+
+    val app = remember { context.applicationContext as? GoScrapApp }
+    val prefsStore = remember { ChatPreferencesStore(context) }
+    val chatPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = ChatPreferences())
+    val allConversations by (app?.container?.chatRepository?.observeConversations()
+        ?: remember { kotlinx.coroutines.flow.flowOf(emptyList()) })
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                val meta = PbHelpers.readAttachmentMeta(context, uri)
+                if (meta.sizeBytes > PbHelpers.MAX_ATTACHMENT_BYTES) {
+                    Toast.makeText(context, "Audio exceeds 10 MB limit.", Toast.LENGTH_LONG).show()
+                } else {
+                    attachmentUri = uri
+                }
+            }
+        },
+    )
 
     LaunchedEffect(initialSharedText, initialSharedUri) {
         if (!initialSharedText.isNullOrBlank() || initialSharedUri != null) {
@@ -267,48 +302,151 @@ fun ChatDetailScreen(
     }
 
     messageActionTarget?.let { target ->
+        val isMine = target.senderId == myUserId
+        val serverId = target.serverId
         AlertDialog(
             onDismissRequest = { messageActionTarget = null },
             title = { Text("Message Options") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            replyTarget = target
-                            messageActionTarget = null
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Reply", modifier = Modifier.weight(1f))
-                    }
-                    TextButton(
-                        onClick = {
-                            messageActionTarget = null
-                            val attUrl = target.attachmentUrl.ifBlank { target.localAttachmentUri.orEmpty() }
-                            if (attUrl.isNotBlank()) {
-                                scope.launch {
-                                    MediaShareHelper.shareMediaFromUrlOrUri(
-                                        context = context,
-                                        urlOrUri = attUrl,
-                                        mimeType = target.attachmentMimeType,
-                                        fileName = target.attachmentFileName,
-                                    ).onFailure {
-                                        Toast.makeText(context, it.message ?: "Unable to share attachment.", Toast.LENGTH_SHORT).show()
-                                    }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (!target.isDeleted && !serverId.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            quickReactionEmojis.forEach { emoji ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable {
+                                        messageActionTarget = null
+                                        scope.launch {
+                                            app?.container?.chatRepository?.toggleReaction(serverId, emoji)
+                                        }
+                                    },
+                                ) {
+                                    Text(emoji, modifier = Modifier.padding(8.dp))
                                 }
-                            } else if (target.body.isNotBlank()) {
-                                MediaShareHelper.shareText(context, target.body)
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Outlined.Share, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Share", modifier = Modifier.weight(1f))
+                        }
+                        HorizontalDivider()
                     }
-                    if (target.attachmentUrl.startsWith("http")) {
+                    if (!target.isDeleted) {
+                        TextButton(
+                            onClick = {
+                                replyTarget = target
+                                messageActionTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Reply", modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (!target.isDeleted && target.body.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("message", target.body))
+                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                messageActionTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Copy", modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (!target.isDeleted && !serverId.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                messageActionTarget = null
+                                scope.launch {
+                                    app?.container?.chatRepository?.toggleStar(serverId)
+                                        ?.onSuccess { starred ->
+                                            Toast.makeText(context, if (starred) "Starred" else "Unstarred", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(if (target.isStarred) Icons.Outlined.Star else Icons.Outlined.StarOutline, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (target.isStarred) "Unstar" else "Star", modifier = Modifier.weight(1f))
+                        }
+                        TextButton(
+                            onClick = {
+                                forwardingTarget = target
+                                messageActionTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Forward, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Forward", modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (isMine && !target.isDeleted && !serverId.isNullOrBlank() && target.body.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                editingTarget = target
+                                messageActionTarget = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Edit", modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (isMine && !target.isDeleted && !serverId.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                messageActionTarget = null
+                                scope.launch {
+                                    app?.container?.chatRepository?.deleteMessage(serverId)
+                                        ?.onSuccess { Toast.makeText(context, "Message deleted", Toast.LENGTH_SHORT).show() }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = GoScrapColors.ErrorCoral)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Delete", color = GoScrapColors.ErrorCoral, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (!target.isDeleted) {
+                        TextButton(
+                            onClick = {
+                                messageActionTarget = null
+                                val attUrl = target.attachmentUrl.ifBlank { target.localAttachmentUri.orEmpty() }
+                                if (attUrl.isNotBlank()) {
+                                    scope.launch {
+                                        MediaShareHelper.shareMediaFromUrlOrUri(
+                                            context = context,
+                                            urlOrUri = attUrl,
+                                            mimeType = target.attachmentMimeType,
+                                            fileName = target.attachmentFileName,
+                                        ).onFailure {
+                                            Toast.makeText(context, it.message ?: "Unable to share attachment.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                } else if (target.body.isNotBlank()) {
+                                    MediaShareHelper.shareText(context, target.body)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Share", modifier = Modifier.weight(1f))
+                        }
+                    }
+                    if (!target.isDeleted && target.attachmentUrl.startsWith("http")) {
                         TextButton(
                             onClick = {
                                 messageActionTarget = null
@@ -335,6 +473,66 @@ fun ChatDetailScreen(
             confirmButton = {
                 TextButton(onClick = { messageActionTarget = null }) { Text("Close") }
             },
+        )
+    }
+
+    editingTarget?.let { target ->
+        val sid = target.serverId
+        if (!sid.isNullOrBlank()) {
+            EditMessageDialog(
+                initialText = target.body,
+                onSave = { updatedBody ->
+                    editingTarget = null
+                    scope.launch {
+                        app?.container?.chatRepository?.editMessage(sid, updatedBody)
+                            ?.onSuccess { Toast.makeText(context, "Edited", Toast.LENGTH_SHORT).show() }
+                            ?.onFailure { Toast.makeText(context, it.message ?: "Edit failed", Toast.LENGTH_SHORT).show() }
+                    }
+                },
+                onDismiss = { editingTarget = null },
+            )
+        }
+    }
+
+    forwardingTarget?.let { target ->
+        val sid = target.serverId
+        if (!sid.isNullOrBlank()) {
+            ForwardMessageDialog(
+                conversations = allConversations.filter { it.id != conversation?.id },
+                onSelectTarget = { targetConvId ->
+                    forwardingTarget = null
+                    scope.launch {
+                        app?.container?.chatRepository?.forwardMessage(sid, targetConvId)
+                            ?.onSuccess { Toast.makeText(context, "Forwarded", Toast.LENGTH_SHORT).show() }
+                            ?.onFailure { Toast.makeText(context, it.message ?: "Forward failed", Toast.LENGTH_SHORT).show() }
+                    }
+                },
+                onDismiss = { forwardingTarget = null },
+            )
+        }
+    }
+
+    if (showChatSettings) {
+        ChatSettingsDialog(
+            prefs = chatPrefs,
+            onSelectTheme = { mode -> scope.launch { prefsStore.setThemeMode(mode) } },
+            onSelectWallpaper = { wp -> scope.launch { prefsStore.setWallpaper(wp) } },
+            onOpenStarred = {
+                scope.launch {
+                    app?.container?.chatRepository?.listStarredMessages()
+                        ?.onSuccess { starredMessages = it }
+                    showStarredDialog = true
+                }
+            },
+            onDismiss = { showChatSettings = false },
+        )
+    }
+
+    if (showStarredDialog) {
+        StarredMessagesDialog(
+            messages = starredMessages,
+            onOpenConversation = { },
+            onDismiss = { showStarredDialog = false },
         )
     }
 
@@ -379,6 +577,8 @@ fun ChatDetailScreen(
         )
     }
 
+    ChatTheme(prefs = chatPrefs) {
+    val chatPalette = LocalChatPalette.current
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -465,6 +665,22 @@ fun ChatDetailScreen(
                                     onClick = {
                                         showMenu = false
                                         onToggleMute(conversation.id, conversation.isMuted)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Search Messages") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showSearchBar = !showSearchBar
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Chat Theme & Wallpaper") },
+                                    leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showChatSettings = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -640,6 +856,14 @@ fun ChatDetailScreen(
                                     },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Audio Attachment") },
+                                    leadingIcon = { Icon(Icons.Outlined.AudioFile, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        audioPicker.launch(arrayOf("audio/*"))
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Document / File (max 10 MB)") },
                                     leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
                                     onClick = {
@@ -745,10 +969,35 @@ fun ChatDetailScreen(
                 }
             }
 
+            if (showSearchBar) {
+                OutlinedTextField(
+                    value = messageSearchQuery,
+                    onValueChange = { messageSearchQuery = it },
+                    placeholder = { Text("Search in conversation...") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            messageSearchQuery = ""
+                            showSearchBar = false
+                        }) { Icon(Icons.Outlined.Close, contentDescription = "Close search") }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            val displayedMessages = remember(messages, messageSearchQuery) {
+                val q = messageSearchQuery.trim().lowercase()
+                if (q.isBlank()) messages
+                else messages.filter { !it.isDeleted && it.body.lowercase().contains(q) }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(chatPalette.background)
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -763,21 +1012,27 @@ fun ChatDetailScreen(
                     }
                 }
 
-                if (messages.isEmpty() && !uiState.isLoading) {
+                if (displayedMessages.isEmpty() && !uiState.isLoading) {
                     item {
                         EmptyStateCard(
                             icon = Icons.Outlined.ChatBubbleOutline,
-                            title = "No messages yet",
-                            subtitle = "Send a text, emoji, or image to start the conversation.",
+                            title = if (messageSearchQuery.isBlank()) "No messages yet" else "No matching messages",
+                            subtitle = if (messageSearchQuery.isBlank()) "Send a text, emoji, or attachment to start the conversation." else "No messages matched \"$messageSearchQuery\".",
                         )
                     }
                 } else {
-                    items(messages, key = { it.clientMsgId }) { message ->
+                    items(displayedMessages, key = { it.clientMsgId }) { message ->
                         MessageBubble(
                             message = message,
                             isMine = message.senderId == myUserId,
-                            onReply = { replyTarget = message },
+                            palette = chatPalette,
+                            onReply = { if (!message.isDeleted) replyTarget = message },
                             onLongPress = { messageActionTarget = message },
+                            onReact = { emoji ->
+                                message.serverId?.let { sid ->
+                                    scope.launch { app?.container?.chatRepository?.toggleReaction(sid, emoji) }
+                                }
+                            },
                             onOpenImage = { viewingImage = message },
                             onOpenVideo = { viewingVideo = message },
                             onDownloadFile = {
@@ -801,57 +1056,41 @@ fun ChatDetailScreen(
             }
         }
     }
+    }
 }
+
+private val reactionJson = Json { ignoreUnknownKeys = true }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: MessageEntity,
     isMine: Boolean,
+    palette: ChatPalette,
     onReply: () -> Unit,
     onLongPress: () -> Unit,
+    onReact: (String) -> Unit,
     onOpenImage: () -> Unit,
     onOpenVideo: () -> Unit,
     onDownloadFile: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
-    // Use theme-aware Material 3 surface pair for outgoing bubbles so light mode
-    // stays light mint-green with dark text and dark mode uses deep botanical green
-    // with crisp light text (never white-on-mint). Incoming styling stays unchanged.
-    val bg = if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-    val contentColor = if (isMine) {
-        if (isDarkTheme) GoScrapColors.White else GoScrapColors.LightText
-    } else {
-        MaterialTheme.colorScheme.onSurface
+    val bg = if (isMine) palette.outgoingBubble else palette.incomingBubble
+    val contentColor = if (isMine) palette.outgoingText else palette.incomingText
+    val metaColor = if (isMine) palette.outgoingMeta else palette.incomingMeta
+    val accentColor = if (isMine) palette.outgoingTickRead else palette.accent
+    val replyBg = if (isMine) palette.outgoingQuoteBg else palette.incomingQuoteBg
+    val replyTextColor = if (isMine) palette.outgoingQuoteText else palette.incomingQuoteText
+    val borderColor = palette.divider
+    val errorColor = if (isMine && palette.isDark) Color(0xFFFCA5A5) else GoScrapColors.ErrorCoral
+    val reactions = remember(message.reactionsJson) {
+        runCatching {
+            reactionJson.decodeFromString(ListSerializer(ChatReactionDto.serializer()), message.reactionsJson)
+        }.getOrDefault(emptyList())
     }
-    val metaColor = if (isMine) {
-        if (isDarkTheme) GoScrapColors.SubtleText else GoScrapColors.LightMuted
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val groupedReactions = remember(reactions) {
+        reactions.groupBy { it.emoji }.mapValues { it.value.size }
     }
-    val accentColor = if (isMine) {
-        if (isDarkTheme) GoScrapColors.EcoGreenBright else GoScrapColors.EcoGreenDark
-    } else {
-        GoScrapColors.EcoGreen
-    }
-    val replyBg = if (isMine) {
-        if (isDarkTheme) Color.Black.copy(alpha = 0.25f) else GoScrapColors.EcoGreenDark.copy(alpha = 0.08f)
-    } else {
-        MaterialTheme.colorScheme.background.copy(alpha = 0.6f)
-    }
-    val replyTextColor = if (isMine) {
-        if (isDarkTheme) GoScrapColors.White.copy(alpha = 0.92f) else GoScrapColors.EcoGreenDark
-    } else {
-        GoScrapColors.EcoGreen
-    }
-    val borderColor = if (isMine) {
-        if (isDarkTheme) GoScrapColors.EcoGreenBright.copy(alpha = 0.35f) else GoScrapColors.EcoGreen.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.outline
-    }
-    val errorColor = if (isMine && isDarkTheme) Color(0xFFFCA5A5) else GoScrapColors.ErrorCoral
     val imageModel = message.attachmentUrl.ifBlank { message.localAttachmentUri }
     val resolvedMime = message.attachmentMimeType.lowercase()
     val isVideo = resolvedMime.startsWith("video/") ||
@@ -997,18 +1236,57 @@ private fun MessageBubble(
                         }
                     }
                 }
-                if (message.body.isNotBlank()) {
+                if (message.isDeleted) {
+                    Text(
+                        text = "This message was deleted",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = metaColor,
+                    )
+                } else if (message.body.isNotBlank()) {
                     Text(
                         text = message.body,
                         style = MaterialTheme.typography.bodyLarge,
                         color = contentColor,
                     )
                 }
+                if (groupedReactions.isNotEmpty() && !message.isDeleted) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(groupedReactions.entries.toList()) { (emoji, count) ->
+                            Surface(
+                                shape = CircleShape,
+                                color = replyBg,
+                                modifier = Modifier.clickable { onReact(emoji) },
+                            ) {
+                                Text(
+                                    text = if (count > 1) "$emoji $count" else emoji,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.align(Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (message.isStarred && !message.isDeleted) {
+                        Icon(
+                            Icons.Outlined.Star,
+                            contentDescription = "Starred",
+                            tint = metaColor,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    if (!message.editedAt.isNullOrBlank() && !message.isDeleted) {
+                        Text(
+                            text = "edited",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = metaColor,
+                        )
+                    }
                     Text(
                         text = PbHelpers.formatShortTime(message.createdIso),
                         style = MaterialTheme.typography.labelSmall,

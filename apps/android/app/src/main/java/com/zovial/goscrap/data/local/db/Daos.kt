@@ -41,7 +41,7 @@ interface PickupDao {
 
 @Dao
 interface ConversationDao {
-    @Query("SELECT * FROM conversations ORDER BY lastMessageAt DESC")
+    @Query("SELECT * FROM conversations ORDER BY isPinned DESC, lastMessageAt DESC")
     fun observeAll(): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
@@ -73,6 +73,12 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET isMuted = :isMuted, mutedUntil = :mutedUntil WHERE id = :id")
     suspend fun updateMute(id: String, isMuted: Boolean, mutedUntil: String?)
+
+    @Query("UPDATE conversations SET isPinned = :isPinned WHERE id = :id")
+    suspend fun updatePin(id: String, isPinned: Boolean)
+
+    @Query("UPDATE conversations SET isArchived = :isArchived WHERE id = :id")
+    suspend fun updateArchive(id: String, isArchived: Boolean)
 
     @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
     suspend fun markReadLocally(id: String)
@@ -121,6 +127,18 @@ interface MessageDao {
 
     @Query("UPDATE messages SET status = :status WHERE clientMsgId = :clientMsgId")
     suspend fun updateStatus(clientMsgId: String, status: String)
+
+    @Query("UPDATE messages SET body = :body, editedAt = :editedAt WHERE serverId = :serverId")
+    suspend fun updateEdited(serverId: String, body: String, editedAt: String)
+
+    @Query("UPDATE messages SET body = '', isDeleted = 1 WHERE serverId = :serverId")
+    suspend fun markDeleted(serverId: String)
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE serverId = :serverId")
+    suspend fun updateReactions(serverId: String, reactionsJson: String)
+
+    @Query("UPDATE messages SET isStarred = :isStarred WHERE serverId = :serverId")
+    suspend fun updateStarred(serverId: String, isStarred: Boolean)
 
     @Query("DELETE FROM messages")
     suspend fun clear()

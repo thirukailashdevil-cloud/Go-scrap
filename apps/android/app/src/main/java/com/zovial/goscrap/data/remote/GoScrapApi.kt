@@ -234,6 +234,51 @@ interface GoScrapApi {
     @POST("chat/conversations/{id}/dismiss")
     suspend fun recordNotificationDismissed(@Path("id") conversationId: String): OkResponseDto
 
+    @PATCH("chat/conversations/{id}/pin")
+    suspend fun updateConversationPin(
+        @Path("id") conversationId: String,
+        @Body body: PinConversationRequestDto,
+    ): OkResponseDto
+
+    @PATCH("chat/conversations/{id}/archive")
+    suspend fun updateConversationArchive(
+        @Path("id") conversationId: String,
+        @Body body: ArchiveConversationRequestDto,
+    ): OkResponseDto
+
+    @GET("chat/conversations/{id}/messages/search")
+    suspend fun searchConversationMessages(
+        @Path("id") conversationId: String,
+        @Query("q") query: String,
+    ): List<ChatMessageDto>
+
+    @GET("chat/messages/starred")
+    suspend fun listStarredMessages(): List<ChatMessageDto>
+
+    @PATCH("chat/messages/{messageId}")
+    suspend fun editMessage(
+        @Path("messageId") messageId: String,
+        @Body body: EditMessageRequestDto,
+    ): ChatMessageDto
+
+    @DELETE("chat/messages/{messageId}")
+    suspend fun deleteMessage(@Path("messageId") messageId: String): OkResponseDto
+
+    @POST("chat/messages/{messageId}/reactions")
+    suspend fun toggleReaction(
+        @Path("messageId") messageId: String,
+        @Body body: ToggleReactionRequestDto,
+    ): ToggleReactionResponseDto
+
+    @POST("chat/messages/{messageId}/star")
+    suspend fun toggleStar(@Path("messageId") messageId: String): ToggleStarResponseDto
+
+    @POST("chat/messages/{messageId}/forward")
+    suspend fun forwardMessage(
+        @Path("messageId") messageId: String,
+        @Body body: ForwardMessageRequestDto,
+    ): ChatMessageDto
+
     @POST("chat/device-tokens")
     suspend fun registerDeviceToken(@Body body: RegisterDeviceTokenRequestDto): OkResponseDto
 

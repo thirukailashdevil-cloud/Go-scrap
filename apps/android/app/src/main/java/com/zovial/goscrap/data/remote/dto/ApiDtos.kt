@@ -598,6 +598,14 @@ data class ChatReplyPreviewDto(
 )
 
 @Serializable
+data class ChatReactionDto(
+    val id: String = "",
+    val messageId: String = "",
+    val userId: String = "",
+    val emoji: String = "",
+)
+
+@Serializable
 data class ChatMessageDto(
     val id: String = "",
     val conversationId: String = "",
@@ -608,10 +616,14 @@ data class ChatMessageDto(
     val body: String = "",
     val messageType: String = "TEXT",
     val deliveredAt: String? = null,
+    val editedAt: String? = null,
+    val deletedAt: String? = null,
+    val isStarred: Boolean = false,
     val createdAt: String = "",
     val sender: UserDto? = null,
     val attachments: List<ChatAttachmentDto> = emptyList(),
     val reads: List<ChatMessageReadDto> = emptyList(),
+    val reactions: List<ChatReactionDto> = emptyList(),
 )
 
 @Serializable
@@ -627,8 +639,40 @@ data class ChatConversationDto(
     val isBlocked: Boolean = false,
     val isMuted: Boolean = false,
     val mutedUntil: String? = null,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
     val pickup: PickupDto? = null,
 )
+
+@Serializable
+data class PinConversationRequestDto(val isPinned: Boolean)
+
+@Serializable
+data class ArchiveConversationRequestDto(val isArchived: Boolean)
+
+@Serializable
+data class EditMessageRequestDto(val body: String)
+
+@Serializable
+data class ToggleReactionRequestDto(val emoji: String)
+
+@Serializable
+data class ToggleReactionResponseDto(
+    val ok: Boolean = true,
+    val conversationId: String = "",
+    val messageId: String = "",
+    val reactions: List<ChatReactionDto> = emptyList(),
+)
+
+@Serializable
+data class ToggleStarResponseDto(
+    val ok: Boolean = true,
+    val messageId: String = "",
+    val isStarred: Boolean = false,
+)
+
+@Serializable
+data class ForwardMessageRequestDto(val targetConversationId: String)
 
 @Serializable
 data class MuteConversationRequestDto(

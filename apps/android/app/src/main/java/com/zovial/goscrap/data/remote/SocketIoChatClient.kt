@@ -28,6 +28,27 @@ data class SocketMuteEvent(
     val mutedUntil: String? = null,
 )
 
+data class SocketPinEvent(
+    val conversationId: String,
+    val isPinned: Boolean,
+)
+
+data class SocketArchiveEvent(
+    val conversationId: String,
+    val isArchived: Boolean,
+)
+
+data class SocketMessageDeletedEvent(
+    val conversationId: String,
+    val messageId: String,
+)
+
+data class SocketMessageReactionEvent(
+    val conversationId: String,
+    val messageId: String,
+    val reactionsJson: String,
+)
+
 data class SocketDeliveredEvent(
     val conversationId: String,
     val userId: String,
@@ -66,6 +87,21 @@ class SocketIoChatClient(private val json: Json) {
 
     private val _muteEvents = MutableSharedFlow<SocketMuteEvent>(extraBufferCapacity = 32)
     val muteEvents: SharedFlow<SocketMuteEvent> = _muteEvents.asSharedFlow()
+
+    private val _pinEvents = MutableSharedFlow<SocketPinEvent>(extraBufferCapacity = 16)
+    val pinEvents: SharedFlow<SocketPinEvent> = _pinEvents.asSharedFlow()
+
+    private val _archiveEvents = MutableSharedFlow<SocketArchiveEvent>(extraBufferCapacity = 16)
+    val archiveEvents: SharedFlow<SocketArchiveEvent> = _archiveEvents.asSharedFlow()
+
+    private val _messageUpdatedEvents = MutableSharedFlow<ChatMessageDto>(extraBufferCapacity = 32)
+    val messageUpdatedEvents: SharedFlow<ChatMessageDto> = _messageUpdatedEvents.asSharedFlow()
+
+    private val _messageDeletedEvents = MutableSharedFlow<SocketMessageDeletedEvent>(extraBufferCapacity = 32)
+    val messageDeletedEvents: SharedFlow<SocketMessageDeletedEvent> = _messageDeletedEvents.asSharedFlow()
+
+    private val _messageReactionEvents = MutableSharedFlow<SocketMessageReactionEvent>(extraBufferCapacity = 32)
+    val messageReactionEvents: SharedFlow<SocketMessageReactionEvent> = _messageReactionEvents.asSharedFlow()
 
     private val _deliveredEvents = MutableSharedFlow<SocketDeliveredEvent>(extraBufferCapacity = 32)
     val deliveredEvents: SharedFlow<SocketDeliveredEvent> = _deliveredEvents.asSharedFlow()
@@ -153,6 +189,44 @@ class SocketIoChatClient(private val json: Json) {
             val mutedUntil = obj.optString("mutedUntil").takeIf { it.isNotBlank() && it != "null" }
             if (convId.isNotBlank()) {
                 _muteEvents.tryEmit(SocketMuteEvent(convId, isMuted, mutedUntil))
+            }
+        }
+        client.on("conversation_pin_updated") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            if (convId.isNotBlank()) {
+                _pinEvents.tryEmit(SocketPinEvent(convId, obj.optBoolean("isPinned", false)))
+            }
+        }
+        client.on("conversation_archive_updated") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            if (convId.isNotBlank()) {
+                _archiveEvents.tryEmit(SocketArchiveEvent(convId, obj.optBoolean("isArchived", false)))
+            }
+        }
+        client.on("message_updated") { args ->
+            val raw = args.firstOrNull()?.toString() ?: return@on
+            runCatching {
+                val msg = json.decodeFromString(ChatMessageDto.serializer(), raw)
+                _messageUpdatedEvents.tryEmit(msg)
+            }
+        }
+        client.on("message_deleted") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val msgId = obj.optString("messageId")
+            if (convId.isNotBlank() && msgId.isNotBlank()) {
+                _messageDeletedEvents.tryEmit(SocketMessageDeletedEvent(convId, msgId))
+            }
+        }
+        client.on("message_reaction") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val msgId = obj.optString("messageId")
+            val reactionsArr = obj.optJSONArray("reactions")?.toString() ?: "[]"
+            if (convId.isNotBlank() && msgId.isNotBlank()) {
+                _messageReactionEvents.tryEmit(SocketMessageReactionEvent(convId, msgId, reactionsArr))
             }
         }
         client.on("typing_update") { args ->

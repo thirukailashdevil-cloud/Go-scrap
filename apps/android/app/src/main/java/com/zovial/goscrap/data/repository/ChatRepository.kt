@@ -9,13 +9,21 @@ import com.zovial.goscrap.data.local.db.GoScrapDatabase
 import com.zovial.goscrap.data.local.db.MessageEntity
 import com.zovial.goscrap.data.remote.GoScrapApi
 import com.zovial.goscrap.data.remote.SocketIoChatClient
+import com.zovial.goscrap.data.remote.dto.ArchiveConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
+import com.zovial.goscrap.data.remote.dto.ChatReactionDto
 import com.zovial.goscrap.data.remote.dto.CreateConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.CreateDirectConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.EditMessageRequestDto
+import com.zovial.goscrap.data.remote.dto.ForwardMessageRequestDto
 import com.zovial.goscrap.data.remote.dto.MuteConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.PinConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
+import com.zovial.goscrap.data.remote.dto.ToggleReactionRequestDto
 import com.zovial.goscrap.notifications.ChatNotificationManager
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,6 +106,31 @@ class ChatRepository(
                 } else {
                     ChatNotificationManager.refreshGroupSummary(context, useBackendFetchIfMissing = true)
                 }
+            }
+        }
+        scope.launch {
+            socketClient.pinEvents.collect { evt ->
+                db.conversationDao().updatePin(evt.conversationId, evt.isPinned)
+            }
+        }
+        scope.launch {
+            socketClient.archiveEvents.collect { evt ->
+                db.conversationDao().updateArchive(evt.conversationId, evt.isArchived)
+            }
+        }
+        scope.launch {
+            socketClient.messageUpdatedEvents.collect { msg ->
+                db.messageDao().updateEdited(msg.id, msg.body, msg.editedAt ?: java.time.Instant.now().toString())
+            }
+        }
+        scope.launch {
+            socketClient.messageDeletedEvents.collect { evt ->
+                db.messageDao().markDeleted(evt.messageId)
+            }
+        }
+        scope.launch {
+            socketClient.messageReactionEvents.collect { evt ->
+                db.messageDao().updateReactions(evt.messageId, evt.reactionsJson)
             }
         }
         scope.launch {
@@ -357,6 +390,52 @@ class ChatRepository(
         resp.isMuted
     }
 
+    suspend fun toggleConversationPin(conversationId: String, isPinned: Boolean): Result<Unit> = runCatching {
+        api.updateConversationPin(conversationId, PinConversationRequestDto(isPinned))
+        db.conversationDao().updatePin(conversationId, isPinned)
+    }
+
+    suspend fun toggleConversationArchive(conversationId: String, isArchived: Boolean): Result<Unit> = runCatching {
+        api.updateConversationArchive(conversationId, ArchiveConversationRequestDto(isArchived))
+        db.conversationDao().updateArchive(conversationId, isArchived)
+    }
+
+    suspend fun editMessage(serverId: String, newBody: String): Result<Unit> = runCatching {
+        val updated = api.editMessage(serverId, EditMessageRequestDto(newBody.trim()))
+        db.messageDao().updateEdited(serverId, updated.body, updated.editedAt ?: java.time.Instant.now().toString())
+    }
+
+    suspend fun deleteMessage(serverId: String): Result<Unit> = runCatching {
+        api.deleteMessage(serverId)
+        db.messageDao().markDeleted(serverId)
+    }
+
+    suspend fun toggleReaction(serverId: String, emoji: String): Result<Unit> = runCatching {
+        val res = api.toggleReaction(serverId, ToggleReactionRequestDto(emoji))
+        val encoded = chatJson.encodeToString(ListSerializer(ChatReactionDto.serializer()), res.reactions)
+        db.messageDao().updateReactions(serverId, encoded)
+    }
+
+    suspend fun toggleStar(serverId: String): Result<Boolean> = runCatching {
+        val res = api.toggleStar(serverId)
+        db.messageDao().updateStarred(serverId, res.isStarred)
+        res.isStarred
+    }
+
+    suspend fun forwardMessage(sourceServerId: String, targetConversationId: String): Result<Unit> = runCatching {
+        val forwarded = api.forwardMessage(sourceServerId, ForwardMessageRequestDto(targetConversationId))
+        upsertMessageFromServer(forwarded)
+        refreshConversations()
+    }
+
+    suspend fun listStarredMessages(): Result<List<MessageEntity>> = runCatching {
+        api.listStarredMessages().map { it.toEntity() }
+    }
+
+    suspend fun searchConversationMessages(conversationId: String, query: String): Result<List<MessageEntity>> = runCatching {
+        api.searchConversationMessages(conversationId, query).map { it.toEntity() }
+    }
+
     suspend fun setConversationBlocked(conversationId: String, blocked: Boolean) {
         db.conversationDao().updateBlocked(conversationId, blocked)
     }
@@ -399,8 +478,12 @@ class ChatRepository(
             isBlocked = isBlocked,
             isMuted = isMuted,
             mutedUntil = mutedUntil,
+            isPinned = isPinned,
+            isArchived = isArchived,
         )
     }
+
+    private val chatJson = Json { ignoreUnknownKeys = true }
 
     private fun ChatMessageDto.toEntity(): MessageEntity {
         val key = clientMsgId ?: id
@@ -410,6 +493,9 @@ class ChatRepository(
             else -> "SENT"
         }
         val firstAtt = attachments.firstOrNull()
+        val reactionsEncoded = runCatching {
+            chatJson.encodeToString(ListSerializer(ChatReactionDto.serializer()), reactions)
+        }.getOrDefault("[]")
         return MessageEntity(
             clientMsgId = key,
             serverId = id,
@@ -417,7 +503,7 @@ class ChatRepository(
             senderId = senderId,
             senderName = sender?.fullName.orEmpty(),
             senderAvatarUrl = sender?.avatarUrl.orEmpty(),
-            body = body,
+            body = if (!deletedAt.isNullOrBlank()) "" else body,
             attachmentUrl = firstAtt?.url.orEmpty(),
             attachmentMimeType = firstAtt?.mimeType.orEmpty(),
             attachmentFileName = firstAtt?.fileName.orEmpty(),
@@ -431,6 +517,10 @@ class ChatRepository(
             status = computedStatus,
             createdIso = createdAt,
             createdMillis = PbHelpers.parseTimestampMillis(createdAt),
+            editedAt = editedAt,
+            isDeleted = !deletedAt.isNullOrBlank(),
+            isStarred = isStarred,
+            reactionsJson = reactionsEncoded,
         )
     }
 }

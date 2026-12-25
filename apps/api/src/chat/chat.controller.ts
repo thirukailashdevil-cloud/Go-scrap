@@ -19,11 +19,16 @@ import { AuthService } from '../auth/auth.service';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
+  ArchiveConversationDto,
   CreateConversationDto,
   CreateDirectConversationDto,
+  EditMessageDto,
+  ForwardMessageDto,
   MuteConversationDto,
+  PinConversationDto,
   RegisterDeviceTokenDto,
   SendMessageDto,
+  ToggleReactionDto,
   UnregisterDeviceTokenDto,
 } from './chat.dto';
 import { ChatService } from './chat.service';
@@ -132,6 +137,85 @@ export class ChatController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.chatService.recordNotificationDismissed(user.id, id);
+  }
+
+  @Patch('conversations/:id/pin')
+  updatePin(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PinConversationDto,
+  ) {
+    return this.chatService.updateConversationPin(user.id, id, dto.isPinned);
+  }
+
+  @Patch('conversations/:id/archive')
+  updateArchive(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ArchiveConversationDto,
+  ) {
+    return this.chatService.updateConversationArchive(user.id, id, dto.isArchived);
+  }
+
+  @Get('conversations/:id/messages/search')
+  searchMessages(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('q') q: string,
+  ) {
+    return this.chatService.searchConversationMessages(user.id, id, q);
+  }
+
+  @Get('messages/starred')
+  listStarred(@CurrentUser() user: AuthUser) {
+    return this.chatService.listStarredMessages(user.id);
+  }
+
+  @Patch('messages/:messageId')
+  editMessage(
+    @CurrentUser() user: AuthUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: EditMessageDto,
+  ) {
+    return this.chatService.editMessage(user.id, messageId, dto.body);
+  }
+
+  @Delete('messages/:messageId')
+  deleteMessage(
+    @CurrentUser() user: AuthUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+  ) {
+    return this.chatService.deleteMessage(user.id, messageId);
+  }
+
+  @Post('messages/:messageId/reactions')
+  toggleReaction(
+    @CurrentUser() user: AuthUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: ToggleReactionDto,
+  ) {
+    return this.chatService.toggleReaction(user.id, messageId, dto.emoji);
+  }
+
+  @Post('messages/:messageId/star')
+  toggleStar(
+    @CurrentUser() user: AuthUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+  ) {
+    return this.chatService.toggleStar(user.id, messageId);
+  }
+
+  @Post('messages/:messageId/forward')
+  forwardMessage(
+    @CurrentUser() user: AuthUser,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: ForwardMessageDto,
+  ) {
+    return this.chatService.forwardMessage(
+      user.id,
+      messageId,
+      dto.targetConversationId,
+    );
   }
 
   @Post('device-tokens')

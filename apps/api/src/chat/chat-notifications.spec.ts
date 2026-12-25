@@ -196,4 +196,70 @@ describe('ChatService (Mute, Dismiss, Unread Summary & Sync)', () => {
     ]);
     expect(summary.conversations.map((c) => c.unreadCount)).toEqual([5, 3, 7]);
   });
+
+  it('enforces author-only edit/delete and dual-membership forwarding inside Chat', async () => {
+    const prisma: any = {
+      chatParticipant: {
+        findUnique: jest.fn().mockResolvedValue({ conversationId: 'conv-1', userId: 'user-1' }),
+      },
+      chatMessage: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'm-1',
+          conversationId: 'conv-1',
+          senderId: 'other-user',
+          body: 'hi',
+          deletedAt: null,
+          attachments: [],
+        }),
+        update: jest.fn(),
+      },
+    };
+    const service = new ChatService(prisma, {} as any, {} as any);
+
+    await expect(service.editMessage('user-1', 'm-1', 'tampered')).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(service.deleteMessage('user-1', 'm-1')).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    // Forwarding requires membership in target conversation too
+    prisma.chatParticipant.findUnique
+      .mockResolvedValueOnce({ conversationId: 'conv-1', userId: 'user-1' })
+      .mockResolvedValueOnce(null);
+    await expect(
+      service.forwardMessage('user-1', 'm-1', 'conv-outsider'),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('toggles message reactions and starred messages safely per user', async () => {
+    const prisma: any = {
+      chatParticipant: {
+        findUnique: jest.fn().mockResolvedValue({ conversationId: 'conv-1', userId: 'user-1' }),
+      },
+      chatMessage: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'm-1', conversationId: 'conv-1', deletedAt: null }),
+      },
+      chatMessageReaction: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'r-1' }),
+        delete: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([{ id: 'r-1', messageId: 'm-1', userId: 'user-1', emoji: '👍' }]),
+      },
+      chatStarredMessage: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 's-1' }),
+        delete: jest.fn(),
+      },
+    };
+    const service = new ChatService(prisma, {} as any, {} as any);
+
+    const reacted = await service.toggleReaction('user-1', 'm-1', '👍');
+    expect(reacted.ok).toBe(true);
+    expect(reacted.reactions).toHaveLength(1);
+
+    const starred = await service.toggleStar('user-1', 'm-1');
+    expect(starred.ok).toBe(true);
+    expect(starred.isStarred).toBe(true);
+  });
 });

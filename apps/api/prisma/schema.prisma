@@ -524,6 +524,9 @@ model ChatParticipant {
   isMuted         Boolean   @default(false) @map("is_muted")
   mutedUntil      DateTime? @map("muted_until")
   lastDismissedAt DateTime? @map("last_dismissed_at")
+  isPinned        Boolean   @default(false) @map("is_pinned")
+  pinnedAt        DateTime? @map("pinned_at")
+  isArchived      Boolean   @default(false) @map("is_archived")
 
   conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -531,6 +534,7 @@ model ChatParticipant {
   @@unique([conversationId, userId])
   @@index([userId])
   @@index([userId, isMuted])
+  @@index([userId, isArchived])
   @@map("chat_participants")
 }
 
@@ -547,16 +551,45 @@ model ChatMessage {
   editedAt       DateTime?       @map("edited_at")
   deletedAt      DateTime?       @map("deleted_at")
 
-  conversation ChatConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender       User              @relation(fields: [senderId], references: [id], onDelete: Cascade)
-  replyTo      ChatMessage?      @relation("ChatReplyTo", fields: [replyToId], references: [id], onDelete: SetNull)
-  replies      ChatMessage[]     @relation("ChatReplyTo")
+  conversation ChatConversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User                  @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo      ChatMessage?          @relation("ChatReplyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      ChatMessage[]         @relation("ChatReplyTo")
   reads        ChatMessageRead[]
   attachments  ChatAttachment[]
+  reactions    ChatMessageReaction[]
+  starredBy    ChatStarredMessage[]
 
   @@unique([conversationId, senderId, clientMsgId])
   @@index([conversationId, createdAt])
   @@map("chat_messages")
+}
+
+model ChatMessageReaction {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  emoji     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+  @@map("chat_message_reactions")
+}
+
+model ChatStarredMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, createdAt])
+  @@map("chat_starred_messages")
 }
 
 model ChatMessageRead {

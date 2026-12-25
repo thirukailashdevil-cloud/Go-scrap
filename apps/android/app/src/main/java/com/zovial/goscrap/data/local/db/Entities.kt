@@ -50,6 +50,8 @@ data class ConversationEntity(
     val isBlocked: Boolean,
     val isMuted: Boolean = false,
     val mutedUntil: String? = null,
+    val isPinned: Boolean = false,
+    val isArchived: Boolean = false,
 )
 
 @Entity(
@@ -77,6 +79,10 @@ data class MessageEntity(
     val status: String, // PENDING, SENDING, SENT, DELIVERED, READ, FAILED
     val createdIso: String,
     val createdMillis: Long,
+    val editedAt: String? = null,
+    val isDeleted: Boolean = false,
+    val isStarred: Boolean = false,
+    val reactionsJson: String = "[]",
 )
 
 @Entity(tableName = "notifications")

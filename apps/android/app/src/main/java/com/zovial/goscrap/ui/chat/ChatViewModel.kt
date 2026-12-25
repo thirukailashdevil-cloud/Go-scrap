@@ -293,6 +293,109 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun togglePin(conversationId: String, currentlyPinned: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            container.chatRepository.toggleConversationPin(conversationId, !currentlyPinned)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = if (!currentlyPinned) "Chat pinned." else "Chat unpinned.",
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not update pin"),
+                    )
+                }
+        }
+    }
+
+    fun toggleArchive(conversationId: String, currentlyArchived: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            container.chatRepository.toggleConversationArchive(conversationId, !currentlyArchived)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = if (!currentlyArchived) "Chat archived." else "Chat unarchived.",
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not archive chat"),
+                    )
+                }
+        }
+    }
+
+    fun editMessage(serverId: String, newBody: String) {
+        viewModelScope.launch {
+            container.chatRepository.editMessage(serverId, newBody)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(infoMessage = "Message edited.")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not edit message"),
+                    )
+                }
+        }
+    }
+
+    fun deleteMessage(serverId: String) {
+        viewModelScope.launch {
+            container.chatRepository.deleteMessage(serverId)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(infoMessage = "Message deleted.")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not delete message"),
+                    )
+                }
+        }
+    }
+
+    fun toggleReaction(serverId: String, emoji: String) {
+        viewModelScope.launch {
+            container.chatRepository.toggleReaction(serverId, emoji)
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not react to message"),
+                    )
+                }
+        }
+    }
+
+    fun toggleStar(serverId: String) {
+        viewModelScope.launch {
+            container.chatRepository.toggleStar(serverId)
+                .onSuccess { starred ->
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = if (starred) "Message starred." else "Star removed.",
+                    )
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not update star"),
+                    )
+                }
+        }
+    }
+
+    fun forwardMessage(serverId: String, targetConversationId: String) {
+        viewModelScope.launch {
+            container.chatRepository.forwardMessage(serverId, targetConversationId)
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(infoMessage = "Message forwarded.")
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        error = PbHelpers.parseErrorMessage(err, "Could not forward message"),
+                    )
+                }
+        }
+    }
+
     fun toggleBlock(peerId: String, conversationId: String = "", currentlyBlocked: Boolean = false) {
         if (peerId.isBlank()) return
         viewModelScope.launch {
