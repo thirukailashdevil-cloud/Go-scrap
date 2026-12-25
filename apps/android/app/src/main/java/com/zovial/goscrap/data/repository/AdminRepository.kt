@@ -18,6 +18,8 @@ class AdminRepository(private val api: GoScrapApi) {
         runCatching { api.adminApproveAgentRequest(id) }
     suspend fun rejectAgentRequest(id: String, reason: String): Result<AgentRegistrationRequestDto> =
         runCatching { api.adminRejectAgentRequest(id, RejectAgentRequestDto(reason)) }
+    suspend fun requestAgentCorrection(id: String, notes: String): Result<AgentRegistrationRequestDto> =
+        runCatching { api.adminRequestAgentCorrection(id, RequestAgentCorrectionDto(notes)) }
     suspend fun listNotifications(): Result<List<NotificationDto>> =
         runCatching { api.adminNotifications() }
 }

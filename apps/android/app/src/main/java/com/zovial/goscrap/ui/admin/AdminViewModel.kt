@@ -202,4 +202,29 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
                 }
         }
     }
+
+    fun requestAgentCorrection(requestId: String, notes: String) {
+        if (notes.trim().length < 3) {
+            _uiState.value = _uiState.value.copy(error = "Enter correction notes (min 3 chars).")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, successMessage = null)
+            container.adminRepository.requestAgentCorrection(requestId, notes)
+                .onSuccess { req ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        selectedAgentRequest = null,
+                        successMessage = "Requested corrections from ${req.fullName}.",
+                    )
+                    refreshAll()
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        error = PbHelpers.parseErrorMessage(err, "Could not request corrections"),
+                    )
+                }
+        }
+    }
 }

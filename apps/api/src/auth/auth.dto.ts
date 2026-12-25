@@ -36,6 +36,31 @@ export class RegisterDto {
   @IsString()
   phone?: string;
 
+  @ApiPropertyOptional({ example: '12 Anna Salai' })
+  @IsOptional()
+  @IsString()
+  addressLine1?: string;
+
+  @ApiPropertyOptional({ example: 'Chennai' })
+  @IsOptional()
+  @IsString()
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Tamil Nadu' })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiPropertyOptional({ example: '600001' })
+  @IsOptional()
+  @IsString()
+  pincode?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  termsAccepted?: boolean;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -58,8 +83,9 @@ export class RegisterDto {
 }
 
 export class LoginDto {
-  @ApiProperty({ example: 'customer@goscrap.in' })
-  @IsEmail()
+  @ApiProperty({ example: 'customer@goscrap.in or GS-100001' })
+  @IsString()
+  @MinLength(3)
   email: string;
 
   @ApiProperty({ example: 'GoScrap@2026' })

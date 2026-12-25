@@ -6,6 +6,8 @@ object Routes {
     const val LOGIN = "login"
     const val ADMIN_AUTH = "admin_auth"
     const val REGISTER = "register"
+    const val REGISTER_CUSTOMER = "register_customer"
+    const val REGISTER_AGENT = "register_agent"
 
     // Customer routes
     const val HOME = "home"

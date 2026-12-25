@@ -183,6 +183,13 @@ data class AgentRegistrationRequestDto(
     val fullName: String = "",
     val email: String = "",
     val phone: String = "",
+    val addressLine1: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    val pincode: String? = null,
+    val vehicleInfo: String? = null,
+    val governmentIdNumber: String? = null,
+    val documentUrls: List<String> = emptyList(),
     val applicationDetails: String? = null,
     val status: String = "PENDING",
     val emailVerified: Boolean = false,
@@ -191,6 +198,7 @@ data class AgentRegistrationRequestDto(
     val reviewedById: String? = null,
     val reviewedBy: AgentReviewedByDto? = null,
     val rejectionReason: String? = null,
+    val correctionNotes: String? = null,
     val createdUserId: String? = null,
     val createdUser: AgentCreatedUserSummaryDto? = null,
 )
@@ -204,8 +212,14 @@ data class AgentRegistrationStatusDto(
     val submittedAt: String? = null,
     val reviewedAt: String? = null,
     val rejectionReason: String? = null,
+    val correctionNotes: String? = null,
     val goScrapId: String? = null,
     val message: String = "",
+)
+
+@Serializable
+data class RequestAgentCorrectionDto(
+    val correctionNotes: String,
 )
 
 @Serializable

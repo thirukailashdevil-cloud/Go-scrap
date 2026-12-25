@@ -47,14 +47,25 @@ export function sanitizeAgentRequest(
     fullName: req.fullName,
     email: req.email,
     phone: req.phone,
+    addressLine1: req.addressLine1 ?? null,
+    city: req.city ?? null,
+    state: req.state ?? null,
+    pincode: req.pincode ?? null,
+    vehicleInfo: req.vehicleInfo ?? null,
+    governmentIdNumber: req.governmentIdNumber ?? null,
+    documentUrls: Array.isArray(req.documentUrlsJson)
+      ? (req.documentUrlsJson as string[])
+      : [],
     applicationDetails: req.applicationDetails,
     status: req.status,
     emailVerified: req.emailVerified,
+    termsAcceptedAt: req.termsAcceptedAt ?? null,
     submittedAt: req.submittedAt,
     reviewedAt: req.reviewedAt,
     reviewedById: req.reviewedById,
     reviewedBy: req.reviewedBy ?? null,
     rejectionReason: req.rejectionReason,
+    correctionNotes: req.correctionNotes ?? null,
     createdUserId: req.createdUserId,
     createdUser: req.createdUser ?? null,
     createdAt: req.createdAt,
@@ -216,16 +227,34 @@ export class AgentRegistrationService {
       throw new BadRequestException('Passwords do not match.');
     }
 
-    const [existingUser, existingPending] = await Promise.all([
+    const [existingUser, existingPhoneUser, existingPending] = await Promise.all([
       this.prisma.user.findUnique({ where: { email }, select: { id: true } }),
+      (this.prisma.user as any).findFirst
+        ? this.prisma.user.findFirst({
+            where: { phone },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
       this.prisma.agentRegistrationRequest.findFirst({
-        where: { email, status: AgentRequestStatus.PENDING },
+        where: {
+          email,
+          status: {
+            in: [
+              AgentRequestStatus.PENDING,
+              AgentRequestStatus.SUBMITTED,
+              AgentRequestStatus.UNDER_REVIEW,
+            ],
+          },
+        },
         select: { id: true },
       }),
     ]);
 
     if (existingUser) {
       throw new ConflictException('Email is already registered.');
+    }
+    if (existingPhoneUser) {
+      throw new ConflictException('Mobile number is already registered.');
     }
     if (existingPending) {
       throw new ConflictException(
@@ -245,9 +274,20 @@ export class AgentRegistrationService {
           email,
           phone,
           passwordHash,
+          addressLine1: dto.addressLine1?.trim() || null,
+          city: dto.city?.trim() || null,
+          state: dto.state?.trim() || null,
+          pincode: dto.pincode?.trim() || null,
+          vehicleInfo: dto.vehicleInfo?.trim() || null,
+          governmentIdNumber: dto.governmentIdNumber?.trim() || null,
+          documentUrlsJson:
+            dto.documentUrls && dto.documentUrls.length > 0
+              ? (dto.documentUrls.filter((u) => u.startsWith('https://')) as any)
+              : undefined,
           applicationDetails: dto.applicationDetails?.trim() || null,
           status: AgentRequestStatus.PENDING,
           emailVerified,
+          termsAcceptedAt: dto.termsAccepted ? new Date() : null,
         },
       });
     } catch (err: any) {
@@ -321,11 +361,15 @@ export class AgentRegistrationService {
     }
 
     const message =
-      latest.status === AgentRequestStatus.PENDING
+      latest.status === AgentRequestStatus.PENDING ||
+      latest.status === AgentRequestStatus.SUBMITTED ||
+      latest.status === AgentRequestStatus.UNDER_REVIEW
         ? 'Your Agent registration is awaiting Admin approval.'
-        : latest.status === AgentRequestStatus.APPROVED
-          ? 'Your Agent registration request is approved. You may sign in with your registered email and password.'
-          : 'Your Agent registration request was not approved. Please contact the administrator.';
+        : latest.status === AgentRequestStatus.NEEDS_CORRECTION
+          ? `Corrections requested: ${latest.correctionNotes || 'Please update your application details.'}`
+          : latest.status === AgentRequestStatus.APPROVED
+            ? 'Your Agent registration request is approved. You may sign in with your registered email or GoScrap ID and password.'
+            : 'Your Agent registration request was not approved. Please contact the administrator.';
 
     return {
       exists: true,
@@ -335,6 +379,7 @@ export class AgentRegistrationService {
       submittedAt: latest.submittedAt,
       reviewedAt: latest.reviewedAt,
       rejectionReason: latest.rejectionReason,
+      correctionNotes: latest.correctionNotes ?? null,
       goScrapId: latest.createdUser?.goScrapId ?? null,
       message,
     };
@@ -605,19 +650,88 @@ export class AgentRegistrationService {
       });
     });
 
-    await this.emailService
-      .sendAgentDecisionEmail({
-        to: rejected.email,
-        applicantName: rejected.fullName,
-        approved: false,
-        reason: cleanedReason,
-      })
-      .catch((err) =>
-        this.logger.warn(
-          `Rejection email could not be sent: ${err?.message || err}`,
-        ),
-      );
+      await this.emailService
+        .sendAgentDecisionEmail({
+          to: rejected.email,
+          applicantName: rejected.fullName,
+          approved: false,
+          reason: cleanedReason,
+        })
+        .catch((err) =>
+          this.logger.warn(
+            `Rejection email could not be sent: ${err?.message || err}`,
+          ),
+        );
 
     return sanitizeAgentRequest(rejected);
+  }
+
+  async requestCorrection(
+    adminId: string,
+    requestId: string,
+    correctionNotes: string,
+  ) {
+    const cleanedNotes = correctionNotes.trim();
+    if (cleanedNotes.length < 3) {
+      throw new BadRequestException(
+        'Correction notes must be at least 3 characters.',
+      );
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.agentRegistrationRequest.findUnique({
+        where: { id: requestId },
+      });
+      if (!current) {
+        throw new NotFoundException('Agent registration request not found.');
+      }
+      if (
+        current.status === AgentRequestStatus.APPROVED ||
+        current.status === AgentRequestStatus.REJECTED
+      ) {
+        throw new ConflictException(
+          `Cannot request corrections for a ${current.status} request.`,
+        );
+      }
+
+      const row = await tx.agentRegistrationRequest.update({
+        where: { id: requestId },
+        data: {
+          status: AgentRequestStatus.NEEDS_CORRECTION,
+          correctionNotes: cleanedNotes,
+          reviewedById: adminId,
+          reviewedAt: now,
+        },
+        include: {
+          reviewedBy: {
+            select: { id: true, fullName: true, username: true },
+          },
+          createdUser: {
+            select: {
+              id: true,
+              goScrapId: true,
+              email: true,
+              role: true,
+              isActive: true,
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: adminId,
+          action: 'REQUEST_CORRECTION_AGENT_REGISTRATION',
+          entityType: 'agent_registration_requests',
+          entityId: requestId,
+          metadataJson: { email: current.email, correctionNotes: cleanedNotes },
+        },
+      });
+
+      return row;
+    });
+
+    return sanitizeAgentRequest(updated);
   }
 }

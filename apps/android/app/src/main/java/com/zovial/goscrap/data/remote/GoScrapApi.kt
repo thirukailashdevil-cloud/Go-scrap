@@ -289,6 +289,12 @@ interface GoScrapApi {
         @Body body: RejectAgentRequestDto,
     ): AgentRegistrationRequestDto
 
+    @POST("admin/agent-requests/{id}/request-correction")
+    suspend fun adminRequestAgentCorrection(
+        @Path("id") id: String,
+        @Body body: RequestAgentCorrectionDto,
+    ): AgentRegistrationRequestDto
+
     @GET("admin/notifications")
     suspend fun adminNotifications(): List<NotificationDto>
 }

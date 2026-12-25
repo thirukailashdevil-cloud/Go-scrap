@@ -502,8 +502,15 @@ export class AuthService {
       };
     }
 
-    const [existingUser, pendingAgent] = await Promise.all([
+    const cleanedPhone = dto.phone?.trim() || null;
+    const [existingUser, existingPhone, pendingAgent] = await Promise.all([
       this.prisma.user.findUnique({ where: { email } }),
+      cleanedPhone && (this.prisma.user as any).findFirst
+        ? this.prisma.user.findFirst({
+            where: { phone: cleanedPhone },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
       (this.prisma as any).agentRegistrationRequest?.findFirst
         ? this.prisma.agentRegistrationRequest.findFirst({
             where: { email, status: 'PENDING' },
@@ -514,6 +521,9 @@ export class AuthService {
 
     if (existingUser) {
       throw new ConflictException('Email is already registered');
+    }
+    if (existingPhone) {
+      throw new ConflictException('Mobile number is already registered');
     }
     if (pendingAgent) {
       throw new ConflictException(
@@ -527,14 +537,29 @@ export class AuthService {
       data: {
         email,
         fullName,
-        phone: dto.phone?.trim() || null,
+        phone: cleanedPhone,
         passwordHash,
         role: UserRole.CUSTOMER,
         // Truthful status: OTP is disabled in Phase 1, so email is NOT marked verified.
         isEmailVerified: false,
+        termsAcceptedAt: dto.termsAccepted ? now : null,
         isActive: true,
         isOnline: true,
         lastSeenAt: now,
+        ...(dto.addressLine1?.trim() && dto.city?.trim() && dto.pincode?.trim()
+          ? {
+              addresses: {
+                create: {
+                  label: 'Home',
+                  addressLine1: dto.addressLine1.trim(),
+                  city: dto.city.trim(),
+                  state: dto.state?.trim() || 'Tamil Nadu',
+                  pincode: dto.pincode.trim(),
+                  isDefault: true,
+                },
+              },
+            }
+          : {}),
       },
     });
 
@@ -552,9 +577,15 @@ export class AuthService {
   }
 
   async login(dto: LoginDto) {
-    const email = dto.email.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user) {
+    const rawIdentifier = dto.email.trim();
+    const isGoScrapId = /^GS-\d+$/i.test(rawIdentifier);
+    const email = rawIdentifier.toLowerCase();
+    const user = isGoScrapId
+      ? await this.prisma.user.findUnique({
+          where: { goScrapId: rawIdentifier.toUpperCase() },
+        })
+      : await this.prisma.user.findUnique({ where: { email } });
+    if (!user && !isGoScrapId) {
       const pendingOrRejected = (
         this.prisma as any
       ).agentRegistrationRequest?.findFirst

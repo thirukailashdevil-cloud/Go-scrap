@@ -244,6 +244,7 @@ fun AdminManageScreen(
     onSelectAgentRequest: (AgentRegistrationRequestDto?) -> Unit,
     onApproveAgentRequest: (requestId: String) -> Unit,
     onRejectAgentRequest: (requestId: String, reason: String) -> Unit,
+    onRequestAgentCorrection: (requestId: String, notes: String) -> Unit = { _, _ -> },
     onCreateAgent: (name: String, email: String, phone: String, password: String) -> Unit,
     onToggleUserStatus: (userId: String, isActive: Boolean) -> Unit,
     onUpdateMaterialRate: (MaterialDto, Double) -> Unit,
@@ -263,11 +264,40 @@ fun AdminManageScreen(
 
     var rejectTarget by remember { mutableStateOf<AgentRegistrationRequestDto?>(null) }
     var rejectionReasonInput by remember { mutableStateOf("") }
+    var correctionTarget by remember { mutableStateOf<AgentRegistrationRequestDto?>(null) }
+    var correctionNotesInput by remember { mutableStateOf("") }
 
     LaunchedEffect(uiState.selectedAgentRequest?.id) {
         if (uiState.selectedAgentRequest != null) {
             tab = 0
         }
+    }
+
+    correctionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { correctionTarget = null },
+            title = { Text("Request Corrections: ${target.fullName}") },
+            text = {
+                OutlinedTextField(
+                    value = correctionNotesInput,
+                    onValueChange = { correctionNotesInput = it },
+                    label = { Text("Correction instructions (required)") },
+                    minLines = 3,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (correctionNotesInput.trim().length >= 3) {
+                            onRequestAgentCorrection(target.id, correctionNotesInput)
+                            correctionTarget = null
+                            correctionNotesInput = ""
+                        }
+                    },
+                ) { Text("Send Request", color = GoScrapColors.WarningAmber) }
+            },
+            dismissButton = { TextButton(onClick = { correctionTarget = null }) { Text("Cancel") } },
+        )
     }
 
     rejectTarget?.let { target ->
@@ -309,8 +339,23 @@ fun AdminManageScreen(
                     Text("Email Verified: ${if (req.emailVerified) "Yes" else "No"}")
                     Text("Status: ${req.status}")
                     Text("Submitted: ${req.submittedAt.take(19)}")
+                    val addrSummary = listOfNotNull(req.addressLine1, req.city, req.state, req.pincode)
+                        .filter { it.isNotBlank() }
+                        .joinToString(", ")
+                    if (addrSummary.isNotBlank()) {
+                        Text("Address: $addrSummary")
+                    }
+                    if (!req.vehicleInfo.isNullOrBlank()) {
+                        Text("Vehicle: ${req.vehicleInfo}")
+                    }
+                    if (!req.governmentIdNumber.isNullOrBlank()) {
+                        Text("Gov ID Ref: ${req.governmentIdNumber}")
+                    }
                     if (!req.applicationDetails.isNullOrBlank()) {
                         Text("Details: ${req.applicationDetails}")
+                    }
+                    if (!req.correctionNotes.isNullOrBlank()) {
+                        Text("Correction Notes: ${req.correctionNotes}", color = GoScrapColors.WarningAmber)
                     }
                     if (!req.rejectionReason.isNullOrBlank()) {
                         Text("Rejection Reason: ${req.rejectionReason}", color = GoScrapColors.ErrorCoral)
@@ -464,21 +509,42 @@ fun AdminManageScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    val addressLine = listOfNotNull(req.addressLine1, req.city, req.state, req.pincode)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(", ")
+                                    if (addressLine.isNotBlank()) {
+                                        Text("Address: $addressLine", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    req.vehicleInfo?.takeIf { it.isNotBlank() }?.let {
+                                        Text("Vehicle: $it", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    req.governmentIdNumber?.takeIf { it.isNotBlank() }?.let {
+                                        Text("Gov ID Ref: $it", style = MaterialTheme.typography.bodySmall)
+                                    }
                                     req.applicationDetails?.takeIf { it.isNotBlank() }?.let {
                                         Text(it, style = MaterialTheme.typography.bodySmall)
                                     }
-                                    if (req.status == "PENDING") {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (req.status == "PENDING" || req.status == "SUBMITTED" || req.status == "UNDER_REVIEW") {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             Button(
                                                 onClick = { onApproveAgentRequest(req.id) },
                                                 modifier = Modifier.weight(1f),
                                                 colors = ButtonDefaults.buttonColors(containerColor = GoScrapColors.EcoGreen, contentColor = GoScrapColors.PureWhite),
                                             ) { Text("APPROVE", fontWeight = FontWeight.Bold) }
                                             OutlinedButton(
+                                                onClick = {
+                                                    correctionTarget = req
+                                                    correctionNotesInput = ""
+                                                },
+                                                modifier = Modifier.weight(1f),
+                                            ) { Text("FIX", color = GoScrapColors.WarningAmber) }
+                                            OutlinedButton(
                                                 onClick = { rejectTarget = req },
                                                 modifier = Modifier.weight(1f),
                                             ) { Text("REJECT", color = GoScrapColors.ErrorCoral) }
                                         }
+                                    } else if (!req.correctionNotes.isNullOrBlank() && req.status == "NEEDS_CORRECTION") {
+                                        Text("Corrections: ${req.correctionNotes}", color = GoScrapColors.WarningAmber, style = MaterialTheme.typography.bodySmall)
                                     } else if (!req.rejectionReason.isNullOrBlank()) {
                                         Text("Reason: ${req.rejectionReason}", color = GoScrapColors.ErrorCoral, style = MaterialTheme.typography.bodySmall)
                                     }

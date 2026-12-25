@@ -68,7 +68,11 @@ enum OtpPurpose {
 }
 
 enum AgentRequestStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
   PENDING
+  NEEDS_CORRECTION
   APPROVED
   REJECTED
 }
@@ -94,6 +98,7 @@ model User {
   lastSeenAt           DateTime? @map("last_seen_at")
   legacyPbId           String?   @unique @map("legacy_pb_id")
   mustReauth           Boolean   @default(false) @map("must_reauth")
+  termsAcceptedAt      DateTime? @map("terms_accepted_at")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
@@ -589,13 +594,22 @@ model AgentRegistrationRequest {
   email              String
   phone              String
   passwordHash       String?            @map("password_hash")
+  addressLine1       String?            @map("address_line_1")
+  city               String?
+  state              String?
+  pincode            String?
+  vehicleInfo        String?            @map("vehicle_info")
+  governmentIdNumber String?            @map("government_id_number")
+  documentUrlsJson   Json?              @map("document_urls_json")
   applicationDetails String?            @map("application_details")
   status             AgentRequestStatus @default(PENDING)
   emailVerified      Boolean            @default(false) @map("email_verified")
+  termsAcceptedAt    DateTime?          @map("terms_accepted_at")
   submittedAt        DateTime           @default(now()) @map("submitted_at")
   reviewedAt         DateTime?          @map("reviewed_at")
   reviewedById       String?            @map("reviewed_by_id") @db.Uuid
   rejectionReason    String?            @map("rejection_reason")
+  correctionNotes    String?            @map("correction_notes")
   createdUserId      String?            @unique @map("created_user_id") @db.Uuid
   createdAt          DateTime           @default(now()) @map("created_at")
   updatedAt          DateTime           @updatedAt @map("updated_at")

@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AgentRequestStatus } from '@prisma/client';
 import {
+  IsArray,
+  IsBoolean,
   IsEmail,
   IsEnum,
   IsOptional,
@@ -35,6 +37,47 @@ export class CreateAgentRequestDto {
   @MinLength(6)
   confirmPassword?: string;
 
+  @ApiPropertyOptional({ example: '12 Anna Salai' })
+  @IsOptional()
+  @IsString()
+  addressLine1?: string;
+
+  @ApiPropertyOptional({ example: 'Chennai' })
+  @IsOptional()
+  @IsString()
+  city?: string;
+
+  @ApiPropertyOptional({ example: 'Tamil Nadu' })
+  @IsOptional()
+  @IsString()
+  state?: string;
+
+  @ApiPropertyOptional({ example: '600001' })
+  @IsOptional()
+  @IsString()
+  pincode?: string;
+
+  @ApiPropertyOptional({ example: 'Two-wheeler / TN-09-AB-1234' })
+  @IsOptional()
+  @IsString()
+  vehicleInfo?: string;
+
+  @ApiPropertyOptional({ example: 'DL-TN09-XXXX' })
+  @IsOptional()
+  @IsString()
+  governmentIdNumber?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  documentUrls?: string[];
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  termsAccepted?: boolean;
+
   @ApiPropertyOptional({ example: 'Two-wheeler pickup / North Chennai / 2 yrs' })
   @IsOptional()
   @IsString()
@@ -57,6 +100,13 @@ export class RejectAgentRequestDto {
   @IsString()
   @MinLength(3)
   rejectionReason: string;
+}
+
+export class RequestCorrectionDto {
+  @ApiProperty({ example: 'Please upload a clearer vehicle RC / ID photo.' })
+  @IsString()
+  @MinLength(3)
+  correctionNotes: string;
 }
 
 export class AgentRequestQueryDto {

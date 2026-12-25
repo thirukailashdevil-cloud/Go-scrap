@@ -66,6 +66,8 @@ fun LoginScreen(
     onSecretAdminTrigger: () -> Unit,
     onRetryHealth: () -> Unit,
     onNavigateRegister: () -> Unit,
+    onNavigateRegisterCustomer: () -> Unit = onNavigateRegister,
+    onNavigateRegisterAgent: () -> Unit = onNavigateRegister,
     onClearMessages: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -74,6 +76,31 @@ fun LoginScreen(
     var otp by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var showForgotPasswordDialog by remember { mutableStateOf(false) }
+
+    if (showForgotPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showForgotPasswordDialog = false },
+            title = { Text("Forgot Password?") },
+            text = {
+                Text(
+                    "You can sign in immediately using Email OTP (switch to \"Sign in with Email OTP\" on this screen) or contact GoScrap Support (${BuildConfig.SUPPORT_EMAIL}) to reset your password.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showForgotPasswordDialog = false
+                        useOtpMode = true
+                        onClearMessages()
+                    },
+                ) { Text("Use Email OTP", color = EcoLeafGreen) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgotPasswordDialog = false }) { Text("Close") }
+            },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -186,7 +213,7 @@ fun LoginScreen(
                     email = it
                     onClearMessages()
                 },
-                placeholder = { Text("Email address") },
+                placeholder = { Text(if (useOtpMode) "Email address" else "Email or GoScrap ID (e.g. GS-100001)") },
                 leadingIcon = {
                     Icon(Icons.Outlined.MailOutline, contentDescription = null, tint = Color(0xFF64748B))
                 },
@@ -408,8 +435,20 @@ fun LoginScreen(
             }
 
             Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = { showForgotPasswordDialog = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) {
+                    Text("Forgot Password?", style = MaterialTheme.typography.labelMedium, color = EcoLeafGreen)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             OutlinedButton(
-                onClick = onNavigateRegister,
+                onClick = onNavigateRegisterCustomer,
                 enabled = !state.isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -418,12 +457,31 @@ fun LoginScreen(
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White.copy(alpha = 0.92f)),
                 border = BorderStroke(1.dp, EcoFieldBorder),
             ) {
-                Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = EcoDarkGreen, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.PersonAddAlt, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Create a new account (Customer / Agent)",
+                    "Create New Customer Account",
                     color = EcoDarkGreen,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onNavigateRegisterAgent,
+                enabled = !state.isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White.copy(alpha = 0.92f)),
+                border = BorderStroke(1.dp, EcoFieldBorder),
+            ) {
+                Icon(Icons.Outlined.TwoWheeler, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Register as Pickup Agent",
+                    color = EcoDarkGreen,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 

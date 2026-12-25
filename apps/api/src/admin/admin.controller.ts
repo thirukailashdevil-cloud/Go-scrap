@@ -12,6 +12,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AgentRequestStatus, UserRole } from '@prisma/client';
 import {
   RejectAgentRequestDto,
+  RequestCorrectionDto,
 } from '../agent-registration/agent-registration.dto';
 import { AgentRegistrationService } from '../agent-registration/agent-registration.service';
 import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
@@ -94,6 +95,19 @@ export class AdminController {
       user.id,
       id,
       dto.rejectionReason,
+    );
+  }
+
+  @Post('agent-requests/:id/request-correction')
+  requestAgentCorrection(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: RequestCorrectionDto,
+  ) {
+    return this.agentRegistrationService.requestCorrection(
+      user.id,
+      id,
+      dto.correctionNotes,
     );
   }
 
