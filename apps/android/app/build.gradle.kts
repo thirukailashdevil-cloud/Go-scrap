@@ -14,8 +14,8 @@ android {
         applicationId = "com.emergent.scrapifypickup.j88y76"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
 
         buildConfigField("String", "API_BASE_URL", "\"https://go-scrap.onrender.com/api/v1/\"")
         buildConfigField("String", "SOCKET_URL", "\"https://go-scrap.onrender.com\"")
@@ -108,4 +108,7 @@ dependencies {
     implementation(libs.socket.io.client) {
         exclude(group = "org.json", module = "json")
     }
+    implementation(libs.androidx.emoji2.emojipicker)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
 }

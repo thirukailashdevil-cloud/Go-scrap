@@ -835,7 +835,9 @@ export class ChatService {
       created.messageType === ChatMessageType.IMAGE
         ? 'Sent a photo'
         : created.messageType === ChatMessageType.FILE
-          ? 'Sent an attachment'
+          ? (created.attachments?.[0]?.mimeType?.startsWith('video/')
+              ? 'Sent a video'
+              : `Sent ${created.attachments?.[0]?.fileName || 'an attachment'}`)
           : created.body.slice(0, 160);
     const now = new Date();
 

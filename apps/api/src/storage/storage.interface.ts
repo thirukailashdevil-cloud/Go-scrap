@@ -23,6 +23,33 @@ export interface PreparedStoredObject {
   sizeBytes: number;
 }
 
+export const ALLOWED_CHAT_MIME_TYPES: ReadonlySet<string> = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'video/mp4',
+  'video/webm',
+  'video/3gpp',
+  'video/quicktime',
+  'application/pdf',
+  'text/plain',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+]);
+
+export const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
+
+export function sanitizeOriginalFileName(raw: string, fallback: string): string {
+  const base = path.basename(raw || '').replace(/[^\w.\- ()]/g, '_').trim();
+  return base.slice(0, 120) || fallback;
+}
+
 export function prepareStoredObject(
   bucket: StorageBucket,
   file: Express.Multer.File,
@@ -30,8 +57,25 @@ export function prepareStoredObject(
   if (!ALLOWED_STORAGE_BUCKETS.has(bucket)) {
     throw new BadRequestException(`Unsupported storage bucket: ${bucket}`);
   }
-  if (!file || !file.buffer) {
+  if (!file || !file.buffer || file.buffer.length === 0) {
     throw new BadRequestException('Uploaded file is empty');
+  }
+  const sizeBytes = file.size ?? file.buffer.length;
+  if (sizeBytes > MAX_UPLOAD_SIZE_BYTES) {
+    throw new BadRequestException('File exceeds the 10 MB upload limit');
+  }
+
+  const normalizedMime = (file.mimetype || 'application/octet-stream')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+
+  if (bucket === 'chat-attachments') {
+    if (!ALLOWED_CHAT_MIME_TYPES.has(normalizedMime)) {
+      throw new BadRequestException(`Unsupported attachment type: ${normalizedMime}`);
+    }
+  } else if (!normalizedMime.startsWith('image/')) {
+    throw new BadRequestException(`Only image uploads are allowed for ${bucket}`);
   }
 
   const safeExt = path
@@ -42,9 +86,9 @@ export function prepareStoredObject(
   return {
     storageKey: `${bucket}/${fileName}`,
     fileName,
-    originalName: file.originalname || fileName,
-    mimeType: file.mimetype || 'application/octet-stream',
-    sizeBytes: file.size ?? file.buffer.length,
+    originalName: sanitizeOriginalFileName(file.originalname || '', fileName),
+    mimeType: normalizedMime,
+    sizeBytes,
   };
 }
 

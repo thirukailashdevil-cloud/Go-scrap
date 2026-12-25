@@ -236,13 +236,24 @@ class ChatRepository(
         val myId = sessionStore.current().userId
         val clientMsgId = UUID.randomUUID().toString()
         val nowIso = java.time.Instant.now().toString()
+        val localMeta = attachmentUri?.let { PbHelpers.readAttachmentMeta(context, it) }
+        val defaultBody = when {
+            body.isNotBlank() -> body
+            localMeta?.mimeType?.startsWith("image/") == true -> "[Photo]"
+            localMeta?.mimeType?.startsWith("video/") == true -> "[Video]"
+            localMeta != null -> localMeta.fileName
+            else -> ""
+        }
         val pending = MessageEntity(
             clientMsgId = clientMsgId,
             serverId = null,
             conversationId = conversationId,
             senderId = myId,
-            body = body.ifBlank { if (attachmentUri != null) "[Attachment]" else "" },
+            body = defaultBody,
             attachmentUrl = "",
+            attachmentMimeType = localMeta?.mimeType.orEmpty(),
+            attachmentFileName = localMeta?.fileName.orEmpty(),
+            attachmentSizeBytes = localMeta?.sizeBytes?.toInt() ?: 0,
             localAttachmentUri = attachmentUri?.toString(),
             replyToServerId = replyTo?.serverId,
             replyPreview = replyTo?.body?.take(80),
@@ -255,8 +266,8 @@ class ChatRepository(
 
         val sent = runCatching {
             if (attachmentUri != null) {
-                val part = PbHelpers.uriToMultipart(context, attachmentUri, "file", "chat_attachment.jpg")
-                    ?: error("Failed to read attachment")
+                val (part, _) = PbHelpers.uriToChatAttachmentPart(context, attachmentUri, "file")
+                    .getOrThrow()
                 api.sendAttachmentMessage(
                     conversationId = conversationId,
                     body = pending.body.toRequestBody("text/plain".toMediaType()),
@@ -290,8 +301,8 @@ class ChatRepository(
         db.messageDao().updateStatus(message.clientMsgId, "SENDING")
         val sent = runCatching {
             if (uri != null) {
-                val part = PbHelpers.uriToMultipart(context, uri, "file", "chat_attachment.jpg")
-                    ?: error("Failed to read attachment")
+                val (part, _) = PbHelpers.uriToChatAttachmentPart(context, uri, "file")
+                    .getOrThrow()
                 api.sendAttachmentMessage(
                     conversationId = message.conversationId,
                     body = message.body.toRequestBody("text/plain".toMediaType()),
@@ -398,6 +409,7 @@ class ChatRepository(
             !deliveredAt.isNullOrBlank() -> "DELIVERED"
             else -> "SENT"
         }
+        val firstAtt = attachments.firstOrNull()
         return MessageEntity(
             clientMsgId = key,
             serverId = id,
@@ -406,7 +418,10 @@ class ChatRepository(
             senderName = sender?.fullName.orEmpty(),
             senderAvatarUrl = sender?.avatarUrl.orEmpty(),
             body = body,
-            attachmentUrl = attachments.firstOrNull()?.url.orEmpty(),
+            attachmentUrl = firstAtt?.url.orEmpty(),
+            attachmentMimeType = firstAtt?.mimeType.orEmpty(),
+            attachmentFileName = firstAtt?.fileName.orEmpty(),
+            attachmentSizeBytes = firstAtt?.sizeBytes ?: 0,
             localAttachmentUri = null,
             replyToServerId = replyTo?.id ?: replyToId,
             replyPreview = replyTo?.let { r ->

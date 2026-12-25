@@ -69,8 +69,25 @@ class MainActivity : ComponentActivity() {
     private var deepLinkConversationId by mutableStateOf<String?>(null)
     private var deepLinkOpenChatInbox by mutableStateOf(false)
     private var deepLinkAgentRequestId by mutableStateOf<String?>(null)
+    private var pendingSharedText by mutableStateOf<String?>(null)
+    private var pendingSharedUri by mutableStateOf<android.net.Uri?>(null)
 
     private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+            val sharedStream: android.net.Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (!sharedText.isNullOrBlank() || sharedStream != null) {
+                pendingSharedText = sharedText
+                pendingSharedUri = sharedStream
+                deepLinkOpenChatInbox = true
+            }
+            return
+        }
         val dataUri = intent?.data
         if (dataUri != null && dataUri.scheme == "goscrap" && dataUri.host == "chat") {
             val convSegment = dataUri.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -580,6 +597,11 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate(Routes.NEW_CHAT)
                                     },
                                     onOpenConversation = { id -> navController.navigate(Routes.chatDetail(id)) },
+                                    hasPendingSharedContent = !pendingSharedText.isNullOrBlank() || pendingSharedUri != null,
+                                    onDismissSharedContent = {
+                                        pendingSharedText = null
+                                        pendingSharedUri = null
+                                    },
                                 )
                             }
                         }
@@ -667,6 +689,12 @@ class MainActivity : ComponentActivity() {
                                     chatViewModel.reportUser(peerId, conversationId, reason, details)
                                 },
                                 onClearMessages = { chatViewModel.clearMessages() },
+                                initialSharedText = pendingSharedText,
+                                initialSharedUri = pendingSharedUri,
+                                onConsumeSharedContent = {
+                                    pendingSharedText = null
+                                    pendingSharedUri = null
+                                },
                             )
                         }
 

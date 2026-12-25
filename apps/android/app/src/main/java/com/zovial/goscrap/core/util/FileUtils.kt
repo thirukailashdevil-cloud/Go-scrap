@@ -2,6 +2,7 @@ package com.zovial.goscrap.core.util
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -71,6 +72,80 @@ object PbHelpers {
         val millis = parseTimestampMillis(isoTimestamp)
         val dt = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
         return dt.format(DateTimeFormatter.ofPattern("dd MMM, hh:mm a"))
+    }
+
+    const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024L
+
+    data class AttachmentMeta(
+        val fileName: String,
+        val mimeType: String,
+        val sizeBytes: Long,
+    )
+
+    fun readAttachmentMeta(context: Context, uri: Uri): AttachmentMeta {
+        val resolver = context.contentResolver
+        val mime = (resolver.getType(uri) ?: "application/octet-stream")
+            .substringBefore(';')
+            .trim()
+            .lowercase()
+        var displayName = ""
+        var size = 0L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !c.isNull(nameIdx)) displayName = c.getString(nameIdx)
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+                }
+            }
+        }
+        val safeName = displayName
+            .replace(Regex("[^\\w.\\- ()]"), "_")
+            .take(100)
+            .ifBlank { defaultFileNameForMime(mime) }
+        return AttachmentMeta(fileName = safeName, mimeType = mime, sizeBytes = size)
+    }
+
+    private fun defaultFileNameForMime(mime: String): String = when {
+        mime.startsWith("image/png") -> "image.png"
+        mime.startsWith("image/webp") -> "image.webp"
+        mime.startsWith("image/gif") -> "image.gif"
+        mime.startsWith("image/") -> "photo.jpg"
+        mime.startsWith("video/mp4") -> "video.mp4"
+        mime.startsWith("video/webm") -> "video.webm"
+        mime.startsWith("video/") -> "video.mp4"
+        mime == "application/pdf" -> "document.pdf"
+        mime.startsWith("text/") -> "document.txt"
+        else -> "attachment.bin"
+    }
+
+    fun formatFileSize(bytes: Long): String = when {
+        bytes <= 0L -> ""
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+        else -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024f * 1024f))
+    }
+
+    fun uriToChatAttachmentPart(
+        context: Context,
+        uri: Uri,
+        partName: String = "file",
+    ): Result<Pair<MultipartBody.Part, AttachmentMeta>> = runCatching {
+        val resolver = context.contentResolver
+        val meta = readAttachmentMeta(context, uri)
+        if (meta.sizeBytes > MAX_ATTACHMENT_BYTES) {
+            error("File exceeds the 10 MB limit (${formatFileSize(meta.sizeBytes)}).")
+        }
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Could not read selected file.")
+        if (bytes.isEmpty()) error("Selected file is empty.")
+        if (bytes.size.toLong() > MAX_ATTACHMENT_BYTES) {
+            error("File exceeds the 10 MB limit.")
+        }
+        val body = bytes.toRequestBody(meta.mimeType.toMediaTypeOrNull())
+        val part = MultipartBody.Part.createFormData(partName, meta.fileName, body)
+        part to meta.copy(sizeBytes = bytes.size.toLong())
     }
 
     fun uriToMultipart(

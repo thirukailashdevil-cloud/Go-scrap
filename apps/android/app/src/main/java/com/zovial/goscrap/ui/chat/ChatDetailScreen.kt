@@ -1,12 +1,18 @@
 package com.zovial.goscrap.ui.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,11 +38,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.zovial.goscrap.core.theme.GoScrapColors
+import com.zovial.goscrap.core.util.MediaShareHelper
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.db.ConversationEntity
 import com.zovial.goscrap.data.local.db.MessageEntity
 import com.zovial.goscrap.ui.components.EmptyStateCard
 import com.zovial.goscrap.ui.components.UserAvatar
+import kotlinx.coroutines.launch
 
 private val quickEmojis = listOf("👍", "♻️", "✅", "🙏", "📦", "🚛", "💚", "😊")
 private val reportReasons = listOf("Spam", "Harassment", "Scam / Fraud", "Inappropriate content", "Other")
@@ -60,19 +68,126 @@ fun ChatDetailScreen(
     onDismissPublicProfile: () -> Unit,
     onReport: (peerId: String, reason: String, details: String) -> Unit,
     onClearMessages: () -> Unit,
+    initialSharedText: String? = null,
+    initialSharedUri: Uri? = null,
+    onConsumeSharedContent: () -> Unit = {},
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var draft by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
     var replyTarget by remember { mutableStateOf<MessageEntity?>(null) }
     var showMenu by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
+    var viewingImage by remember { mutableStateOf<MessageEntity?>(null) }
+    var viewingVideo by remember { mutableStateOf<MessageEntity?>(null) }
+    var messageActionTarget by remember { mutableStateOf<MessageEntity?>(null) }
+    var pendingCameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraMode by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialSharedText, initialSharedUri) {
+        if (!initialSharedText.isNullOrBlank() || initialSharedUri != null) {
+            if (!initialSharedText.isNullOrBlank() && draft.isBlank()) {
+                draft = initialSharedText
+            }
+            if (initialSharedUri != null) {
+                attachmentUri = initialSharedUri
+            }
+            onConsumeSharedContent()
+        }
+    }
 
     val listState = rememberLazyListState()
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri -> attachmentUri = uri }
+    val handlePickedUri: (Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            val meta = PbHelpers.readAttachmentMeta(context, uri)
+            if (meta.sizeBytes > PbHelpers.MAX_ATTACHMENT_BYTES) {
+                Toast.makeText(
+                    context,
+                    "File exceeds 10 MB limit (${PbHelpers.formatFileSize(meta.sizeBytes)}).",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } else {
+                attachmentUri = uri
+            }
+        }
+    }
 
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = handlePickedUri,
+    )
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = handlePickedUri,
+    )
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        if (saved && pendingCameraPhotoUri != null) {
+            attachmentUri = pendingCameraPhotoUri
+        }
+        pendingCameraPhotoUri = null
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo(),
+    ) { saved ->
+        if (saved && pendingCameraVideoUri != null) {
+            handlePickedUri(pendingCameraVideoUri)
+        }
+        pendingCameraVideoUri = null
+    }
+
+    val launchCameraPhoto: () -> Unit = {
+        runCatching {
+            val uri = MediaShareHelper.createCameraPhotoUri(context)
+            pendingCameraPhotoUri = uri
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            Toast.makeText(context, "Camera unavailable on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val launchCameraVideo: () -> Unit = {
+        runCatching {
+            val uri = MediaShareHelper.createCameraVideoUri(context)
+            pendingCameraVideoUri = uri
+            captureVideoLauncher.launch(uri)
+        }.onFailure {
+            Toast.makeText(context, "Video camera unavailable on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            when (pendingCameraMode) {
+                "photo" -> launchCameraPhoto()
+                "video" -> launchCameraVideo()
+            }
+        } else {
+            Toast.makeText(context, "Camera permission is required to capture media.", Toast.LENGTH_SHORT).show()
+        }
+        pendingCameraMode = null
+    }
+
+    val requestCamera: (String) -> Unit = { mode ->
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            if (mode == "photo") launchCameraPhoto() else launchCameraVideo()
+        } else {
+            pendingCameraMode = mode
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     DisposableEffect(conversation?.id) {
         val id = conversation?.id
         com.zovial.goscrap.notifications.ChatNotificationManager.setActiveConversation(id)
@@ -121,6 +236,104 @@ fun ChatDetailScreen(
             onReport = {
                 onDismissPublicProfile()
                 showReportDialog = true
+            },
+        )
+    }
+
+    viewingImage?.let { imgMsg ->
+        val url = imgMsg.attachmentUrl.ifBlank { imgMsg.localAttachmentUri.orEmpty() }
+        if (url.isNotBlank()) {
+            FullScreenImageDialog(
+                imageUrl = url,
+                fileName = imgMsg.attachmentFileName,
+                mimeType = imgMsg.attachmentMimeType,
+                onDismiss = { viewingImage = null },
+                onFeedback = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+            )
+        }
+    }
+
+    viewingVideo?.let { vidMsg ->
+        val url = vidMsg.attachmentUrl.ifBlank { vidMsg.localAttachmentUri.orEmpty() }
+        if (url.isNotBlank()) {
+            FullScreenVideoDialog(
+                videoUrl = url,
+                fileName = vidMsg.attachmentFileName,
+                mimeType = vidMsg.attachmentMimeType,
+                onDismiss = { viewingVideo = null },
+                onFeedback = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+            )
+        }
+    }
+
+    messageActionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { messageActionTarget = null },
+            title = { Text("Message Options") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            replyTarget = target
+                            messageActionTarget = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reply", modifier = Modifier.weight(1f))
+                    }
+                    TextButton(
+                        onClick = {
+                            messageActionTarget = null
+                            val attUrl = target.attachmentUrl.ifBlank { target.localAttachmentUri.orEmpty() }
+                            if (attUrl.isNotBlank()) {
+                                scope.launch {
+                                    MediaShareHelper.shareMediaFromUrlOrUri(
+                                        context = context,
+                                        urlOrUri = attUrl,
+                                        mimeType = target.attachmentMimeType,
+                                        fileName = target.attachmentFileName,
+                                    ).onFailure {
+                                        Toast.makeText(context, it.message ?: "Unable to share attachment.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            } else if (target.body.isNotBlank()) {
+                                MediaShareHelper.shareText(context, target.body)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Share", modifier = Modifier.weight(1f))
+                    }
+                    if (target.attachmentUrl.startsWith("http")) {
+                        TextButton(
+                            onClick = {
+                                messageActionTarget = null
+                                MediaShareHelper.enqueueSystemDownload(
+                                    context = context,
+                                    url = target.attachmentUrl,
+                                    fileName = target.attachmentFileName.ifBlank { "attachment" },
+                                    mimeType = target.attachmentMimeType,
+                                ).onSuccess {
+                                    Toast.makeText(context, "Downloading attachment...", Toast.LENGTH_SHORT).show()
+                                }.onFailure {
+                                    Toast.makeText(context, it.message ?: "Unable to download.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download", modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { messageActionTarget = null }) { Text("Close") }
             },
         )
     }
@@ -324,39 +537,61 @@ fun ChatDetailScreen(
                     }
 
                     if (attachmentUri != null) {
-                        Row(
-                            modifier = Modifier.padding(bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            AsyncImage(
-                                model = attachmentUri,
-                                contentDescription = "Pending image",
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                contentScale = ContentScale.Crop,
-                            )
-                            TextButton(onClick = { attachmentUri = null }) {
-                                Text("Remove image", color = GoScrapColors.ErrorCoral)
-                            }
+                        val pendingMeta = remember(attachmentUri) {
+                            attachmentUri?.let { PbHelpers.readAttachmentMeta(context, it) }
                         }
-                    }
-
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    ) {
-                        items(quickEmojis) { emoji ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.clickable {
-                                    draft += emoji
-                                    onTyping()
-                                },
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 6.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(emoji, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                if (pendingMeta?.mimeType?.startsWith("image/") == true) {
+                                    AsyncImage(
+                                        model = attachmentUri,
+                                        contentDescription = "Pending image",
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (pendingMeta?.mimeType?.startsWith("video/") == true) {
+                                            Icons.Outlined.Videocam
+                                        } else {
+                                            Icons.Outlined.Description
+                                        },
+                                        contentDescription = null,
+                                        tint = GoScrapColors.EcoGreen,
+                                        modifier = Modifier.size(36.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pendingMeta?.fileName.orEmpty().ifBlank { "Attachment" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sizeLabel = PbHelpers.formatFileSize(pendingMeta?.sizeBytes ?: 0L)
+                                    if (sizeLabel.isNotBlank()) {
+                                        Text(
+                                            text = sizeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { attachmentUri = null }) {
+                                    Icon(Icons.Outlined.Close, contentDescription = "Remove attachment", tint = GoScrapColors.ErrorCoral)
+                                }
                             }
                         }
                     }
@@ -364,16 +599,57 @@ fun ChatDetailScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        IconButton(
-                            onClick = {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        IconButton(onClick = { showEmojiPicker = !showEmojiPicker }) {
+                            Icon(
+                                imageVector = if (showEmojiPicker) Icons.Outlined.Keyboard else Icons.Outlined.EmojiEmotions,
+                                contentDescription = if (showEmojiPicker) "Hide emoji picker" else "Open emoji picker",
+                                tint = GoScrapColors.EcoGreen,
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showAttachMenu = true }) {
+                                Icon(Icons.Outlined.AttachFile, contentDescription = "Attach media or file", tint = GoScrapColors.EcoGreen)
+                            }
+                            DropdownMenu(expanded = showAttachMenu, onDismissRequest = { showAttachMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Photo / Video Gallery") },
+                                    leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        mediaPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                                        )
+                                    },
                                 )
-                            },
-                        ) {
-                            Icon(Icons.Outlined.Image, contentDescription = "Attach image", tint = GoScrapColors.EcoGreen)
+                                DropdownMenuItem(
+                                    text = { Text("Take Photo") },
+                                    leadingIcon = { Icon(Icons.Outlined.CameraAlt, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        requestCamera("photo")
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Record Video") },
+                                    leadingIcon = { Icon(Icons.Outlined.Videocam, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        requestCamera("video")
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Document / File (max 10 MB)") },
+                                    leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                                    onClick = {
+                                        showAttachMenu = false
+                                        documentPicker.launch(
+                                            arrayOf("application/pdf", "text/plain", "application/msword", "application/vnd.openxmlformats-officedocument.*"),
+                                        )
+                                    },
+                                )
+                            }
                         }
                         OutlinedTextField(
                             value = draft,
@@ -394,6 +670,7 @@ fun ChatDetailScreen(
                                     draft = ""
                                     attachmentUri = null
                                     replyTarget = null
+                                    showEmojiPicker = false
                                 }
                             },
                             colors = IconButtonDefaults.filledIconButtonColors(
@@ -403,6 +680,33 @@ fun ChatDetailScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send")
                         }
+                    }
+
+                    if (showEmojiPicker) {
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        ) {
+                            items(quickEmojis) { emoji ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable {
+                                        draft += emoji
+                                        onTyping()
+                                    },
+                                ) {
+                                    Text(emoji, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                                }
+                            }
+                        }
+                        NativeEmojiPickerPanel(
+                            onEmojiSelected = { emoji ->
+                                draft += emoji
+                                onTyping()
+                            },
+                        )
                     }
                 }
             }
@@ -473,6 +777,23 @@ fun ChatDetailScreen(
                             message = message,
                             isMine = message.senderId == myUserId,
                             onReply = { replyTarget = message },
+                            onLongPress = { messageActionTarget = message },
+                            onOpenImage = { viewingImage = message },
+                            onOpenVideo = { viewingVideo = message },
+                            onDownloadFile = {
+                                if (message.attachmentUrl.startsWith("http")) {
+                                    MediaShareHelper.enqueueSystemDownload(
+                                        context = context,
+                                        url = message.attachmentUrl,
+                                        fileName = message.attachmentFileName.ifBlank { "attachment" },
+                                        mimeType = message.attachmentMimeType,
+                                    ).onSuccess {
+                                        Toast.makeText(context, "Downloading attachment...", Toast.LENGTH_SHORT).show()
+                                    }.onFailure {
+                                        Toast.makeText(context, it.message ?: "Unable to download.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
                             onRetry = { onRetry(message.clientMsgId) },
                         )
                     }
@@ -482,11 +803,16 @@ fun ChatDetailScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: MessageEntity,
     isMine: Boolean,
     onReply: () -> Unit,
+    onLongPress: () -> Unit,
+    onOpenImage: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onDownloadFile: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -527,6 +853,18 @@ private fun MessageBubble(
     }
     val errorColor = if (isMine && isDarkTheme) Color(0xFFFCA5A5) else GoScrapColors.ErrorCoral
     val imageModel = message.attachmentUrl.ifBlank { message.localAttachmentUri }
+    val resolvedMime = message.attachmentMimeType.lowercase()
+    val isVideo = resolvedMime.startsWith("video/") ||
+        imageModel?.endsWith(".mp4", ignoreCase = true) == true ||
+        imageModel?.endsWith(".webm", ignoreCase = true) == true
+    val isImage = !isVideo && (
+        resolvedMime.startsWith("image/") ||
+            (!imageModel.isNullOrBlank() && resolvedMime.isBlank() &&
+                !imageModel.endsWith(".pdf", ignoreCase = true) &&
+                !imageModel.endsWith(".txt", ignoreCase = true) &&
+                !imageModel.endsWith(".doc", ignoreCase = true) &&
+                !imageModel.endsWith(".docx", ignoreCase = true))
+        )
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -535,7 +873,10 @@ private fun MessageBubble(
         Card(
             modifier = Modifier
                 .widthIn(max = 290.dp)
-                .clickable(onClick = onReply),
+                .combinedClickable(
+                    onClick = onReply,
+                    onLongClick = onLongPress,
+                ),
             shape = RoundedCornerShape(
                 topStart = 16.dp,
                 topEnd = 16.dp,
@@ -565,15 +906,96 @@ private fun MessageBubble(
                     }
                 }
                 if (!imageModel.isNullOrBlank()) {
-                    AsyncImage(
-                        model = imageModel,
-                        contentDescription = "Message attachment",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 200.dp)
-                            .clip(RoundedCornerShape(10.dp)),
-                        contentScale = ContentScale.Crop,
-                    )
+                    when {
+                        isImage -> AsyncImage(
+                            model = imageModel,
+                            contentDescription = "Message image",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 210.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenImage),
+                            contentScale = ContentScale.Crop,
+                        )
+                        isVideo -> Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = replyBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenVideo),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.PlayCircle,
+                                    contentDescription = "Play video",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.attachmentFileName.ifBlank { "Video" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sizeLabel = PbHelpers.formatFileSize(message.attachmentSizeBytes.toLong())
+                                    Text(
+                                        text = if (sizeLabel.isNotBlank()) "Tap to play · $sizeLabel" else "Tap to play video",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = metaColor,
+                                    )
+                                }
+                            }
+                        }
+                        else -> Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = replyBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onDownloadFile),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Description,
+                                    contentDescription = "File attachment",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = message.attachmentFileName.ifBlank { "Attachment" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sizeLabel = PbHelpers.formatFileSize(message.attachmentSizeBytes.toLong())
+                                    if (sizeLabel.isNotBlank()) {
+                                        Text(
+                                            text = sizeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = metaColor,
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    Icons.Outlined.Download,
+                                    contentDescription = "Download file",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
                 }
                 if (message.body.isNotBlank()) {
                     Text(

@@ -35,6 +35,8 @@ fun ChatInboxScreen(
     onRefresh: () -> Unit,
     onOpenNewChat: () -> Unit,
     onOpenConversation: (String) -> Unit,
+    hasPendingSharedContent: Boolean = false,
+    onDismissSharedContent: () -> Unit = {},
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
@@ -94,6 +96,33 @@ fun ChatInboxScreen(
 
         if (uiState.isLoading) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoScrapColors.EcoGreen)
+        }
+
+        if (hasPendingSharedContent) {
+            Surface(
+                color = GoScrapColors.EcoGreen.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, tint = GoScrapColors.EcoGreen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Select a chat to send shared content",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = GoScrapColors.EcoGreen,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismissSharedContent, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Cancel share", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
         }
 
         if (uiState.error != null) {
