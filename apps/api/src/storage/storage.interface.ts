@@ -37,6 +37,8 @@ export const ALLOWED_CHAT_MIME_TYPES: ReadonlySet<string> = new Set([
   'video/quicktime',
   'audio/mpeg',
   'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
   'audio/aac',
   'audio/ogg',
   'audio/wav',

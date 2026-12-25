@@ -246,4 +246,168 @@ export class ChatGateway
       return { ok: false, error: err?.message || 'Forbidden' };
     }
   }
+
+  // --- Authenticated WebRTC Signalling ---
+
+  @SubscribeMessage('call_invite')
+  async handleCallInvite(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string; callType: 'VOICE' | 'VIDEO'; callerName?: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId) return { ok: false };
+    try {
+      await this.chatService.assertCanCallConversation(data.conversationId, userId);
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { fullName: true, avatarUrl: true },
+      });
+      client.to(`conv:${data.conversationId}`).emit('call_invite', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        callType: data.callType === 'VIDEO' ? 'VIDEO' : 'VOICE',
+        callerId: userId,
+        callerName: user?.fullName || data.callerName || 'GoScrap Member',
+        callerAvatarUrl: user?.avatarUrl || '',
+        timestamp: new Date().toISOString(),
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Call not allowed' };
+    }
+  }
+
+  @SubscribeMessage('call_accept')
+  async handleCallAccept(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_accept', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        acceptedBy: userId,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
+
+  @SubscribeMessage('call_reject')
+  async handleCallReject(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string; reason?: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_reject', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        rejectedBy: userId,
+        reason: data.reason || 'declined',
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
+
+  @SubscribeMessage('call_end')
+  async handleCallEnd(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string; durationSeconds?: number },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_end', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        endedBy: userId,
+        durationSeconds: Number(data.durationSeconds || 0),
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
+
+  @SubscribeMessage('call_offer')
+  async handleCallOffer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string; sdp: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId || !data?.sdp) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_offer', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        senderId: userId,
+        sdp: data.sdp,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
+
+  @SubscribeMessage('call_answer')
+  async handleCallAnswer(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() data: { conversationId: string; callId: string; sdp: string },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId || !data?.sdp) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_answer', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        senderId: userId,
+        sdp: data.sdp,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
+
+  @SubscribeMessage('call_ice_candidate')
+  async handleCallIceCandidate(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    data: {
+      conversationId: string;
+      callId: string;
+      sdpMid?: string;
+      sdpMLineIndex?: number;
+      candidate: string;
+    },
+  ) {
+    const userId = client.data.userId as string | undefined;
+    if (!userId || !data?.conversationId || !data?.callId || !data?.candidate) return { ok: false };
+    try {
+      await this.chatService.ensureParticipant(data.conversationId, userId);
+      client.to(`conv:${data.conversationId}`).emit('call_ice_candidate', {
+        conversationId: data.conversationId,
+        callId: data.callId,
+        senderId: userId,
+        sdpMid: data.sdpMid ?? null,
+        sdpMLineIndex: Number(data.sdpMLineIndex ?? 0),
+        candidate: data.candidate,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Forbidden' };
+    }
+  }
 }

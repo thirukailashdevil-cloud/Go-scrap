@@ -30,6 +30,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.zovial.goscrap.core.util.MediaShareHelper
 import com.zovial.goscrap.core.util.PbHelpers
+import com.zovial.goscrap.data.remote.dto.LinkPreviewDto
 import com.zovial.goscrap.data.remote.dto.MediaItemDto
 import com.zovial.goscrap.data.repository.ChatRepository
 import com.zovial.goscrap.ui.components.EmptyStateCard
@@ -203,7 +204,7 @@ fun AllMediaDialogScreen(
                             MediaTab.VIDEOS -> Triple(Icons.Outlined.VideoLibrary, "No shared videos", "Videos shared in this conversation will appear here.")
                             MediaTab.DOCS -> Triple(Icons.Outlined.Description, "No shared documents", "PDFs, text files, and office documents will appear here.")
                             MediaTab.LINKS -> Triple(Icons.Outlined.Link, "No shared links", "Web links shared in messages will be listed here.")
-                            MediaTab.STICKERS -> Triple(Icons.Outlined.EmojiEmotions, "No stickers yet", "Dedicated sticker packs are not enabled yet in GoScrap Chat.")
+                            MediaTab.STICKERS -> Triple(Icons.Outlined.EmojiEmotions, "No stickers yet", "Stickers sent in this conversation will appear here.")
                         }
                         EmptyStateCard(icon = icon, title = title, subtitle = subtitle)
                     }
@@ -346,6 +347,11 @@ fun AllMediaDialogScreen(
                                 }
                                 MediaTab.LINKS -> {
                                     items(bucketItems, key = { it.id }) { link ->
+                                        var preview by remember(link.url) { mutableStateOf<LinkPreviewDto?>(null) }
+                                        LaunchedEffect(link.url) {
+                                            repository?.getLinkPreview(link.url)
+                                                ?.onSuccess { preview = it }
+                                        }
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
                                             color = palette.incomingBubble,
@@ -366,49 +372,116 @@ fun AllMediaDialogScreen(
                                                     }
                                                 },
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.Link,
-                                                    contentDescription = null,
-                                                    tint = palette.accent,
-                                                    modifier = Modifier.size(28.dp),
-                                                )
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = link.domain.ifBlank { link.title.ifBlank { "Web link" } },
-                                                        color = palette.headerText,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = link.url,
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = palette.accent,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                    Text(
-                                                        text = "${link.senderName} · ${PbHelpers.formatDateLabel(link.createdAt)}",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.incomingMeta,
+                                            Column {
+                                                preview?.imageUrl?.takeIf { it.isNotBlank() }?.let { imgUrl ->
+                                                    AsyncImage(
+                                                        model = imgUrl,
+                                                        contentDescription = preview?.title.orEmpty(),
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(140.dp),
                                                     )
                                                 }
-                                                IconButton(onClick = {
-                                                    onDismiss()
-                                                    onJumpToMessage(link.messageId)
-                                                }) {
-                                                    Icon(Icons.Outlined.Forum, contentDescription = "Jump to message", tint = palette.incomingMeta)
+                                                Row(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.Link,
+                                                        contentDescription = null,
+                                                        tint = palette.accent,
+                                                        modifier = Modifier.size(26.dp),
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = preview?.title?.takeIf { it.isNotBlank() }
+                                                                ?: link.domain.ifBlank { link.title.ifBlank { "Web link" } },
+                                                            color = palette.headerText,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        preview?.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                                                            Text(
+                                                                text = desc,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = palette.incomingMeta,
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = link.url,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = palette.accent,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                        Text(
+                                                            text = "${link.senderName} · ${PbHelpers.formatDateLabel(link.createdAt)}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = palette.incomingMeta,
+                                                        )
+                                                    }
+                                                    IconButton(onClick = {
+                                                        onDismiss()
+                                                        onJumpToMessage(link.messageId)
+                                                    }) {
+                                                        Icon(Icons.Outlined.Forum, contentDescription = "Jump to message", tint = palette.incomingMeta)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                MediaTab.STICKERS -> Unit
+                                MediaTab.STICKERS -> {
+                                    items(bucketItems.chunked(3), key = { row -> row.joinToString(",") { it.id } }) { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            rowItems.forEach { st ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = palette.incomingBubble,
+                                                    border = BorderStroke(1.dp, palette.divider),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                        .clickable {
+                                                            onDismiss()
+                                                            onJumpToMessage(st.messageId)
+                                                        },
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(8.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.Center,
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = st.url,
+                                                            contentDescription = st.fileName,
+                                                            contentScale = ContentScale.Fit,
+                                                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                                                        )
+                                                        Text(
+                                                            text = st.fileName,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = palette.incomingMeta,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

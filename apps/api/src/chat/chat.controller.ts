@@ -9,10 +9,12 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { AuthService } from '../auth/auth.service';
@@ -35,6 +37,7 @@ import {
   UpdateConversationPreferencesDto,
 } from './chat.dto';
 import { ChatService } from './chat.service';
+import { LinkPreviewService } from './link-preview.service';
 
 @ApiTags('chat')
 @ApiBearerAuth()
@@ -44,7 +47,26 @@ export class ChatController {
   constructor(
     private readonly chatService: ChatService,
     private readonly authService: AuthService,
+    private readonly linkPreviewService: LinkPreviewService,
   ) {}
+
+  @Get('calls/ice-config')
+  getIceConfig() {
+    return this.chatService.getCallIceConfig();
+  }
+
+  @Get('link-preview')
+  getLinkPreview(@Query('url') url: string) {
+    return this.linkPreviewService.fetchPreview(url);
+  }
+
+  @Get('stickers/packs')
+  listStickerPacks(@Req() req: Request) {
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string) || req.get('host') || 'go-scrap.onrender.com';
+    const baseUrl = `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
+    return this.chatService.listStickerPacks(baseUrl);
+  }
 
   @Get('conversations')
   listConversations(@CurrentUser() user: AuthUser) {
@@ -182,10 +204,14 @@ export class ChatController {
   getMedia(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: Request,
     @Query('category') category?: string,
     @Query('q') q?: string,
   ) {
-    return this.chatService.getConversationMedia(user.id, id, category, q);
+    const proto = (req.headers['x-forwarded-proto'] as string) || req.protocol || 'https';
+    const host = (req.headers['x-forwarded-host'] as string) || req.get('host') || 'go-scrap.onrender.com';
+    const baseUrl = `${proto.split(',')[0].trim()}://${host.split(',')[0].trim()}`;
+    return this.chatService.getConversationMedia(user.id, id, category, q, baseUrl);
   }
 
   @Get('conversations/:id/storage')

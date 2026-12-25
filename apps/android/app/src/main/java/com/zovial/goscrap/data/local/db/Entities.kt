@@ -90,6 +90,7 @@ data class MessageEntity(
     val isDeleted: Boolean = false,
     val isStarred: Boolean = false,
     val reactionsJson: String = "[]",
+    val messageType: String = "TEXT",
 )
 
 @Entity(tableName = "notifications")

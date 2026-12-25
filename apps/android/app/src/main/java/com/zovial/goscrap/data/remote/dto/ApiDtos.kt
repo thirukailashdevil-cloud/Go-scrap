@@ -727,6 +727,51 @@ data class CreateCustomFilterRequestDto(
 )
 
 @Serializable
+data class LinkPreviewDto(
+    val url: String = "",
+    val domain: String = "",
+    val title: String = "",
+    val description: String = "",
+    val imageUrl: String? = null,
+    val siteName: String = "",
+)
+
+@Serializable
+data class StickerItemDto(
+    val id: String = "",
+    val code: String = "",
+    val label: String = "",
+    val mimeType: String = "image/png",
+    val url: String = "",
+)
+
+@Serializable
+data class StickerPackDto(
+    val id: String = "",
+    val slug: String = "",
+    val title: String = "",
+    val stickers: List<StickerItemDto> = emptyList(),
+)
+
+@Serializable
+data class StickerPacksResponseDto(
+    val packs: List<StickerPackDto> = emptyList(),
+)
+
+@Serializable
+data class IceServerDto(
+    val urls: List<String> = emptyList(),
+    val username: String? = null,
+    val credential: String? = null,
+)
+
+@Serializable
+data class CallIceConfigResponseDto(
+    val iceServers: List<IceServerDto> = emptyList(),
+    val hasTurnServer: Boolean = false,
+)
+
+@Serializable
 data class EditMessageRequestDto(val body: String)
 
 @Serializable

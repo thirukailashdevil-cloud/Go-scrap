@@ -84,12 +84,28 @@ object PbHelpers {
 
     fun readAttachmentMeta(context: Context, uri: Uri): AttachmentMeta {
         val resolver = context.contentResolver
-        val mime = (resolver.getType(uri) ?: "application/octet-stream")
+        val inferredFromExt = when (uri.path?.substringAfterLast('.', "")?.lowercase()) {
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "mp3" -> "audio/mpeg"
+            "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "webm" -> "video/webm"
+            "mp4" -> "video/mp4"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "pdf" -> "application/pdf"
+            else -> null
+        }
+        val mime = (resolver.getType(uri) ?: inferredFromExt ?: "application/octet-stream")
             .substringBefore(';')
             .trim()
             .lowercase()
-        var displayName = ""
-        var size = 0L
+        var displayName = if (uri.scheme == "file") uri.lastPathSegment.orEmpty() else ""
+        var size = if (uri.scheme == "file") {
+            runCatching { java.io.File(uri.path.orEmpty()).length() }.getOrDefault(0L)
+        } else 0L
         runCatching {
             resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {

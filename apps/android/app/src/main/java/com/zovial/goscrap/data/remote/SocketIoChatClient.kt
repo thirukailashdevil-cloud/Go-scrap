@@ -67,6 +67,38 @@ data class SocketPresenceEvent(
     val lastSeenAt: String,
 )
 
+data class SocketCallInviteEvent(
+    val conversationId: String,
+    val callId: String,
+    val callType: String,
+    val callerId: String,
+    val callerName: String,
+    val callerAvatarUrl: String,
+)
+
+data class SocketCallSimpleEvent(
+    val conversationId: String,
+    val callId: String,
+    val userId: String,
+    val reason: String = "",
+)
+
+data class SocketCallSdpEvent(
+    val conversationId: String,
+    val callId: String,
+    val senderId: String,
+    val sdp: String,
+)
+
+data class SocketCallIceEvent(
+    val conversationId: String,
+    val callId: String,
+    val senderId: String,
+    val sdpMid: String?,
+    val sdpMLineIndex: Int,
+    val candidate: String,
+)
+
 class SocketIoChatClient(private val json: Json) {
     private var socket: Socket? = null
 
@@ -114,6 +146,27 @@ class SocketIoChatClient(private val json: Json) {
 
     private val _agentRequestEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     val agentRequestEvents: SharedFlow<Unit> = _agentRequestEvents.asSharedFlow()
+
+    private val _callInvites = MutableSharedFlow<SocketCallInviteEvent>(extraBufferCapacity = 16)
+    val callInvites: SharedFlow<SocketCallInviteEvent> = _callInvites.asSharedFlow()
+
+    private val _callAccepts = MutableSharedFlow<SocketCallSimpleEvent>(extraBufferCapacity = 16)
+    val callAccepts: SharedFlow<SocketCallSimpleEvent> = _callAccepts.asSharedFlow()
+
+    private val _callRejects = MutableSharedFlow<SocketCallSimpleEvent>(extraBufferCapacity = 16)
+    val callRejects: SharedFlow<SocketCallSimpleEvent> = _callRejects.asSharedFlow()
+
+    private val _callEnds = MutableSharedFlow<SocketCallSimpleEvent>(extraBufferCapacity = 16)
+    val callEnds: SharedFlow<SocketCallSimpleEvent> = _callEnds.asSharedFlow()
+
+    private val _callOffers = MutableSharedFlow<SocketCallSdpEvent>(extraBufferCapacity = 16)
+    val callOffers: SharedFlow<SocketCallSdpEvent> = _callOffers.asSharedFlow()
+
+    private val _callAnswers = MutableSharedFlow<SocketCallSdpEvent>(extraBufferCapacity = 16)
+    val callAnswers: SharedFlow<SocketCallSdpEvent> = _callAnswers.asSharedFlow()
+
+    private val _callIceCandidates = MutableSharedFlow<SocketCallIceEvent>(extraBufferCapacity = 64)
+    val callIceCandidates: SharedFlow<SocketCallIceEvent> = _callIceCandidates.asSharedFlow()
 
     fun connect(token: String) {
         if (token.isBlank()) return
@@ -250,6 +303,83 @@ class SocketIoChatClient(private val json: Json) {
         client.on("agent_request_created") {
             _agentRequestEvents.tryEmit(Unit)
         }
+        client.on("call_invite") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            if (convId.isNotBlank() && callId.isNotBlank()) {
+                _callInvites.tryEmit(
+                    SocketCallInviteEvent(
+                        conversationId = convId,
+                        callId = callId,
+                        callType = obj.optString("callType", "VOICE"),
+                        callerId = obj.optString("callerId"),
+                        callerName = obj.optString("callerName", "Member"),
+                        callerAvatarUrl = obj.optString("callerAvatarUrl"),
+                    ),
+                )
+            }
+        }
+        client.on("call_accept") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            if (convId.isNotBlank() && callId.isNotBlank()) {
+                _callAccepts.tryEmit(SocketCallSimpleEvent(convId, callId, obj.optString("acceptedBy")))
+            }
+        }
+        client.on("call_reject") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            if (convId.isNotBlank() && callId.isNotBlank()) {
+                _callRejects.tryEmit(SocketCallSimpleEvent(convId, callId, obj.optString("rejectedBy"), obj.optString("reason")))
+            }
+        }
+        client.on("call_end") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            if (convId.isNotBlank() && callId.isNotBlank()) {
+                _callEnds.tryEmit(SocketCallSimpleEvent(convId, callId, obj.optString("endedBy")))
+            }
+        }
+        client.on("call_offer") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            val sdp = obj.optString("sdp")
+            if (convId.isNotBlank() && callId.isNotBlank() && sdp.isNotBlank()) {
+                _callOffers.tryEmit(SocketCallSdpEvent(convId, callId, obj.optString("senderId"), sdp))
+            }
+        }
+        client.on("call_answer") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            val sdp = obj.optString("sdp")
+            if (convId.isNotBlank() && callId.isNotBlank() && sdp.isNotBlank()) {
+                _callAnswers.tryEmit(SocketCallSdpEvent(convId, callId, obj.optString("senderId"), sdp))
+            }
+        }
+        client.on("call_ice_candidate") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val callId = obj.optString("callId")
+            val cand = obj.optString("candidate")
+            if (convId.isNotBlank() && callId.isNotBlank() && cand.isNotBlank()) {
+                _callIceCandidates.tryEmit(
+                    SocketCallIceEvent(
+                        conversationId = convId,
+                        callId = callId,
+                        senderId = obj.optString("senderId"),
+                        sdpMid = obj.optString("sdpMid").takeIf { it.isNotBlank() && it != "null" },
+                        sdpMLineIndex = obj.optInt("sdpMLineIndex", 0),
+                        candidate = cand,
+                    ),
+                )
+            }
+        }
 
         socket = client
         client.connect()
@@ -291,6 +421,66 @@ class SocketIoChatClient(private val json: Json) {
     fun markRead(conversationId: String) {
         val payload = JSONObject().put("conversationId", conversationId)
         socket?.emit("mark_read", payload)
+    }
+
+    fun emitCallInvite(conversationId: String, callId: String, callType: String) {
+        socket?.emit(
+            "call_invite",
+            JSONObject()
+                .put("conversationId", conversationId)
+                .put("callId", callId)
+                .put("callType", callType),
+        )
+    }
+
+    fun emitCallAccept(conversationId: String, callId: String) {
+        socket?.emit("call_accept", JSONObject().put("conversationId", conversationId).put("callId", callId))
+    }
+
+    fun emitCallReject(conversationId: String, callId: String, reason: String = "declined") {
+        socket?.emit(
+            "call_reject",
+            JSONObject().put("conversationId", conversationId).put("callId", callId).put("reason", reason),
+        )
+    }
+
+    fun emitCallEnd(conversationId: String, callId: String, durationSeconds: Int = 0) {
+        socket?.emit(
+            "call_end",
+            JSONObject().put("conversationId", conversationId).put("callId", callId).put("durationSeconds", durationSeconds),
+        )
+    }
+
+    fun emitCallOffer(conversationId: String, callId: String, sdp: String) {
+        socket?.emit(
+            "call_offer",
+            JSONObject().put("conversationId", conversationId).put("callId", callId).put("sdp", sdp),
+        )
+    }
+
+    fun emitCallAnswer(conversationId: String, callId: String, sdp: String) {
+        socket?.emit(
+            "call_answer",
+            JSONObject().put("conversationId", conversationId).put("callId", callId).put("sdp", sdp),
+        )
+    }
+
+    fun emitCallIceCandidate(
+        conversationId: String,
+        callId: String,
+        sdpMid: String?,
+        sdpMLineIndex: Int,
+        candidate: String,
+    ) {
+        socket?.emit(
+            "call_ice_candidate",
+            JSONObject()
+                .put("conversationId", conversationId)
+                .put("callId", callId)
+                .put("sdpMid", sdpMid ?: JSONObject.NULL)
+                .put("sdpMLineIndex", sdpMLineIndex)
+                .put("candidate", candidate),
+        )
     }
 
     fun disconnect() {

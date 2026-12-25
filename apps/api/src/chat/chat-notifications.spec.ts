@@ -351,9 +351,6 @@ describe('ChatService (Mute, Dismiss, Unread Summary & Sync)', () => {
     expect(links.category).toBe('LINKS');
     expect(links.items.map((i: any) => i.domain)).toEqual(['goscrap.in', 'example.org']);
 
-    const stickers = await service.getConversationMedia('user-1', 'conv-1', 'STICKERS');
-    expect(stickers).toEqual({ category: 'STICKERS', items: [] });
-
     const photos = await service.getConversationMedia('user-1', 'conv-1', 'PHOTOS', 'bob');
     expect(photos.category).toBe('PHOTOS');
     expect(photos.items).toHaveLength(1);

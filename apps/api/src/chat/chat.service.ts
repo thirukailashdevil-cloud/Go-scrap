@@ -21,6 +21,7 @@ import {
   MuteConversationDto,
   SendMessageDto,
 } from './chat.dto';
+import { BUILT_IN_STICKERS, STICKER_MAP } from './stickers-data';
 
 const PUBLIC_CHAT_USER_SELECT = {
   id: true,
@@ -121,6 +122,108 @@ export class ChatService {
       throw new ForbiddenException('Not a participant in this conversation');
     }
     return participant;
+  }
+
+  async assertCanCallConversation(conversationId: string, userId: string) {
+    await this.ensureParticipant(conversationId, userId);
+    const conv = await this.prisma.chatConversation.findUnique({
+      where: { id: conversationId },
+      include: { participants: { select: { userId: true } } },
+    });
+    if (!conv) {
+      throw new NotFoundException('Conversation not found');
+    }
+    if (conv.type === ChatConversationType.DIRECT) {
+      const peer = conv.participants.find((p) => p.userId !== userId);
+      if (peer) {
+        await this.assertNotBlockedPair(userId, peer.userId);
+      }
+    }
+    return conv;
+  }
+
+  getCallIceConfig() {
+    const rawStun = (process.env.WEBRTC_STUN_URLS || 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> =
+      rawStun.length > 0 ? [{ urls: rawStun }] : [];
+    const turnUrl = (process.env.WEBRTC_TURN_URL || '').trim();
+    const turnUser = (process.env.WEBRTC_TURN_USERNAME || '').trim();
+    const turnCred = (process.env.WEBRTC_TURN_CREDENTIAL || '').trim();
+    const hasTurnServer = Boolean(turnUrl && turnUser && turnCred);
+    if (hasTurnServer) {
+      iceServers.push({
+        urls: turnUrl.split(',').map((s) => s.trim()).filter(Boolean),
+        username: turnUser,
+        credential: turnCred,
+      });
+    }
+    return {
+      iceServers,
+      hasTurnServer,
+    };
+  }
+
+  async listStickerPacks(baseUrl = 'https://go-scrap.onrender.com') {
+    const existingCount = await this.prisma.chatStickerPack.count();
+    if (existingCount === 0) {
+      const packsBySlug = new Map<string, { slug: string; title: string; stickers: typeof BUILT_IN_STICKERS }>();
+      for (const s of BUILT_IN_STICKERS) {
+        const entry = packsBySlug.get(s.packSlug) || { slug: s.packSlug, title: s.packTitle, stickers: [] };
+        entry.stickers.push(s);
+        packsBySlug.set(s.packSlug, entry);
+      }
+      let pOrder = 0;
+      for (const packDef of packsBySlug.values()) {
+        const pack = await this.prisma.chatStickerPack.upsert({
+          where: { slug: packDef.slug },
+          update: { title: packDef.title, sortOrder: pOrder },
+          create: { slug: packDef.slug, title: packDef.title, sortOrder: pOrder },
+        });
+        pOrder++;
+        for (let i = 0; i < packDef.stickers.length; i++) {
+          const st = packDef.stickers[i];
+          await this.prisma.chatSticker.upsert({
+            where: { code: st.code },
+            update: { label: st.label, sortOrder: i },
+            create: {
+              packId: pack.id,
+              code: st.code,
+              label: st.label,
+              mimeType: 'image/png',
+              sortOrder: i,
+            },
+          });
+        }
+      }
+    }
+
+    const packs = await this.prisma.chatStickerPack.findMany({
+      where: { isActive: true },
+      orderBy: { sortOrder: 'asc' },
+      include: {
+        stickers: {
+          orderBy: { sortOrder: 'asc' },
+        },
+      },
+    });
+    const cleanBase = baseUrl.replace(/\/+$/, '');
+    return {
+      packs: packs.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        stickers: p.stickers.map((s) => ({
+          id: s.id,
+          code: s.code,
+          label: s.label,
+          mimeType: s.mimeType,
+          url: `${cleanBase}/api/v1/chat/stickers/asset/${s.code}.png`,
+        })),
+      })),
+    };
   }
 
   private async assertNotBlockedPair(userA: string, userB: string) {
@@ -775,6 +878,13 @@ export class ChatService {
         : ChatMessageType.FILE
       : dto.messageType ?? ChatMessageType.TEXT;
 
+    if (messageType === ChatMessageType.STICKER) {
+      const code = (dto.body || '').trim();
+      if (!STICKER_MAP.has(code)) {
+        throw new BadRequestException(`Unknown sticker code: ${code}`);
+      }
+    }
+
     const storedAttachment = file
       ? await this.storage.saveFile('chat-attachments', file)
       : null;
@@ -854,11 +964,15 @@ export class ChatService {
     const previewBody =
       created.messageType === ChatMessageType.IMAGE
         ? 'Sent a photo'
-        : created.messageType === ChatMessageType.FILE
-          ? (created.attachments?.[0]?.mimeType?.startsWith('video/')
-              ? 'Sent a video'
-              : `Sent ${created.attachments?.[0]?.fileName || 'an attachment'}`)
-          : created.body.slice(0, 160);
+        : created.messageType === ChatMessageType.STICKER
+          ? 'Sent a sticker'
+          : created.messageType === ChatMessageType.FILE
+            ? (created.attachments?.[0]?.mimeType?.startsWith('video/')
+                ? 'Sent a video'
+                : created.attachments?.[0]?.mimeType?.startsWith('audio/')
+                  ? 'Sent a voice message'
+                  : `Sent ${created.attachments?.[0]?.fileName || 'an attachment'}`)
+            : created.body.slice(0, 160);
     const now = new Date();
 
     for (const p of others) {
@@ -1362,6 +1476,7 @@ export class ChatService {
     conversationId: string,
     category?: string,
     query?: string,
+    baseUrl = 'https://go-scrap.onrender.com',
   ) {
     await this.ensureParticipant(conversationId, userId);
     const normalizedCat = (category || 'PHOTOS').toUpperCase();
@@ -1427,8 +1542,42 @@ export class ChatService {
     }
 
     if (normalizedCat === 'STICKERS') {
-      // Stickers category ready with honest empty list until dedicated sticker packs are uploaded.
-      return { category: 'STICKERS', items: [] };
+      const stickerMsgs = await this.prisma.chatMessage.findMany({
+        where: {
+          conversationId,
+          deletedAt: null,
+          messageType: ChatMessageType.STICKER,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 150,
+        include: {
+          sender: { select: { id: true, fullName: true } },
+        },
+      });
+      const cleanBase = baseUrl.replace(/\/+$/, '');
+      const items = stickerMsgs
+        .map((m) => {
+          const code = (m.body || '').trim();
+          const def = STICKER_MAP.get(code);
+          return {
+            id: m.id,
+            messageId: m.id,
+            fileName: def?.label || code,
+            mimeType: 'image/png',
+            sizeBytes: def ? Math.floor((def.pngBase64.length * 3) / 4) : 0,
+            url: `${cleanBase}/api/v1/chat/stickers/asset/${code}.png`,
+            senderId: m.senderId,
+            senderName: m.sender.fullName,
+            createdAt: m.createdAt.toISOString(),
+          };
+        })
+        .filter(
+          (item) =>
+            !search ||
+            item.fileName.toLowerCase().includes(search) ||
+            item.senderName.toLowerCase().includes(search),
+        );
+      return { category: 'STICKERS', items };
     }
 
     const attachments = await this.prisma.chatAttachment.findMany({

@@ -58,6 +58,7 @@ enum ChatMessageType {
   TEXT
   IMAGE
   FILE
+  STICKER
   SYSTEM
 }
 
@@ -555,6 +556,33 @@ model ChatCustomFilter {
 
   @@index([userId])
   @@map("chat_custom_filters")
+}
+
+model ChatStickerPack {
+  id          String        @id @default(uuid()) @db.Uuid
+  slug        String        @unique
+  title       String
+  isActive    Boolean       @default(true) @map("is_active")
+  sortOrder   Int           @default(0) @map("sort_order")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  stickers    ChatSticker[]
+
+  @@map("chat_sticker_packs")
+}
+
+model ChatSticker {
+  id        String          @id @default(uuid()) @db.Uuid
+  packId    String          @map("pack_id") @db.Uuid
+  code      String          @unique
+  label     String
+  mimeType  String          @default("image/png") @map("mime_type")
+  sortOrder Int             @default(0) @map("sort_order")
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  pack ChatStickerPack @relation(fields: [packId], references: [id], onDelete: Cascade)
+
+  @@index([packId])
+  @@map("chat_stickers")
 }
 
 model ChatMessage {

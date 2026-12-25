@@ -281,6 +281,15 @@ interface GoScrapApi {
     @DELETE("chat/filters/{filterId}")
     suspend fun deleteCustomFilter(@Path("filterId") filterId: String): OkResponseDto
 
+    @GET("chat/link-preview")
+    suspend fun getLinkPreview(@Query("url") url: String): LinkPreviewDto
+
+    @GET("chat/stickers/packs")
+    suspend fun listStickerPacks(): StickerPacksResponseDto
+
+    @GET("chat/calls/ice-config")
+    suspend fun getCallIceConfig(): CallIceConfigResponseDto
+
     @GET("chat/conversations/{id}/messages/search")
     suspend fun searchConversationMessages(
         @Path("id") conversationId: String,

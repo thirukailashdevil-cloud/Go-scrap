@@ -3,6 +3,7 @@ package com.zovial.goscrap.ui.chat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +22,7 @@ import com.zovial.goscrap.data.local.db.MessageEntity
 
 val quickReactionEmojis = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatSettingsDialog(
     prefs: ChatPreferences,
@@ -53,17 +55,16 @@ fun ChatSettingsDialog(
                     style = MaterialTheme.typography.labelMedium,
                     color = LocalChatPalette.current.accent,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    ChatWallpaper.entries.chunked(3).forEach { rowItems ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            rowItems.forEach { wp ->
-                                FilterChip(
-                                    selected = prefs.wallpaper == wp,
-                                    onClick = { onSelectWallpaper(wp) },
-                                    label = { Text(wp.label, maxLines = 1) },
-                                )
-                            }
-                        }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ChatWallpaper.entries.forEach { wp ->
+                        FilterChip(
+                            selected = prefs.wallpaper == wp,
+                            onClick = { onSelectWallpaper(wp) },
+                            label = { Text(wp.label, maxLines = 1) },
+                        )
                     }
                 }
                 HorizontalDivider()

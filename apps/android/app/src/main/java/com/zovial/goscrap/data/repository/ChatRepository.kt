@@ -10,6 +10,7 @@ import com.zovial.goscrap.data.local.db.MessageEntity
 import com.zovial.goscrap.data.remote.GoScrapApi
 import com.zovial.goscrap.data.remote.SocketIoChatClient
 import com.zovial.goscrap.data.remote.dto.ArchiveConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.CallIceConfigResponseDto
 import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
 import com.zovial.goscrap.data.remote.dto.ChatReactionDto
@@ -22,9 +23,11 @@ import com.zovial.goscrap.data.remote.dto.CustomFilterDto
 import com.zovial.goscrap.data.remote.dto.EditMessageRequestDto
 import com.zovial.goscrap.data.remote.dto.FavouriteConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.ForwardMessageRequestDto
+import com.zovial.goscrap.data.remote.dto.LinkPreviewDto
 import com.zovial.goscrap.data.remote.dto.MuteConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.PinConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
+import com.zovial.goscrap.data.remote.dto.StickerPacksResponseDto
 import com.zovial.goscrap.data.remote.dto.ToggleReactionRequestDto
 import com.zovial.goscrap.data.remote.dto.UpdateConversationPreferencesRequestDto
 import com.zovial.goscrap.notifications.ChatNotificationManager
@@ -54,6 +57,8 @@ class ChatRepository(
     private val typingTimeoutJobs = mutableMapOf<String, Job>()
 
     val isSocketConnected: StateFlow<Boolean> = socketClient.isConnected
+    val realtimeSocket: SocketIoChatClient
+        get() = socketClient
 
     init {
         scope.launch {
@@ -466,6 +471,64 @@ class ChatRepository(
         api.deleteCustomFilter(filterId)
     }
 
+    suspend fun getLinkPreview(url: String): Result<LinkPreviewDto> = runCatching {
+        api.getLinkPreview(url)
+    }
+
+    suspend fun listStickerPacks(): Result<StickerPacksResponseDto> = runCatching {
+        api.listStickerPacks()
+    }
+
+    suspend fun getCallIceConfig(): Result<CallIceConfigResponseDto> = runCatching {
+        api.getCallIceConfig()
+    }
+
+    suspend fun sendSticker(
+        conversationId: String,
+        stickerCode: String,
+        replyTo: MessageEntity? = null,
+    ): Result<Unit> = runCatching {
+        val myId = sessionStore.current().userId
+        val clientMsgId = UUID.randomUUID().toString()
+        val nowIso = java.time.Instant.now().toString()
+        val pending = MessageEntity(
+            clientMsgId = clientMsgId,
+            serverId = null,
+            conversationId = conversationId,
+            senderId = myId,
+            body = stickerCode,
+            attachmentUrl = "",
+            attachmentMimeType = "image/png",
+            attachmentFileName = "$stickerCode.png",
+            attachmentSizeBytes = 0,
+            localAttachmentUri = null,
+            replyToServerId = replyTo?.serverId,
+            replyPreview = replyTo?.body?.take(80),
+            status = "SENDING",
+            createdIso = nowIso,
+            createdMillis = System.currentTimeMillis(),
+            messageType = "STICKER",
+        )
+        db.messageDao().upsert(pending)
+        runCatching {
+            api.sendTextMessage(
+                conversationId = conversationId,
+                body = SendMessageRequestDto(
+                    body = stickerCode,
+                    clientMsgId = clientMsgId,
+                    replyToId = replyTo?.serverId,
+                    messageType = "STICKER",
+                ),
+            )
+        }.onSuccess { serverMsg ->
+            upsertMessageFromServer(serverMsg)
+            refreshConversations()
+        }.onFailure { err ->
+            db.messageDao().updateStatus(clientMsgId, "FAILED")
+            throw err
+        }
+    }
+
     suspend fun editMessage(serverId: String, newBody: String): Result<Unit> = runCatching {
         val updated = api.editMessage(serverId, EditMessageRequestDto(newBody.trim()))
         db.messageDao().updateEdited(serverId, updated.body, updated.editedAt ?: java.time.Instant.now().toString())
@@ -535,7 +598,13 @@ class ChatRepository(
             peerOnline = peer?.isOnline ?: false,
             peerLastSeen = peer?.lastSeenAt.orEmpty(),
             lastMessage = lastMessage?.let {
-                if (it.messageType == "IMAGE") "Photo" else it.body
+                when {
+                    it.messageType == "IMAGE" -> "Photo"
+                    it.messageType == "STICKER" -> "Sticker"
+                    it.attachments.firstOrNull()?.mimeType?.startsWith("audio/") == true -> "Voice message"
+                    it.attachments.firstOrNull()?.mimeType?.startsWith("video/") == true -> "Video"
+                    else -> it.body
+                }
             } ?: "Tap to start chatting",
             lastMessageAt = lastMessageAt ?: lastMessage?.createdAt.orEmpty(),
             unreadCount = unreadCount,
@@ -594,6 +663,7 @@ class ChatRepository(
             isDeleted = !deletedAt.isNullOrBlank(),
             isStarred = isStarred,
             reactionsJson = reactionsEncoded,
+            messageType = messageType,
         )
     }
 }
