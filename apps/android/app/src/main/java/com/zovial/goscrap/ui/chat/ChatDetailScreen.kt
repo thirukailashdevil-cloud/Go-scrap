@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -487,8 +489,43 @@ private fun MessageBubble(
     onReply: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    val bg = if (isMine) GoScrapColors.EcoGreenMutedBg else MaterialTheme.colorScheme.surface
-    val borderColor = if (isMine) GoScrapColors.EcoGreen.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    // Use theme-aware Material 3 surface pair for outgoing bubbles so light mode
+    // stays light mint-green with dark text and dark mode uses deep botanical green
+    // with crisp light text (never white-on-mint). Incoming styling stays unchanged.
+    val bg = if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+    val contentColor = if (isMine) {
+        if (isDarkTheme) GoScrapColors.White else GoScrapColors.LightText
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val metaColor = if (isMine) {
+        if (isDarkTheme) GoScrapColors.SubtleText else GoScrapColors.LightMuted
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val accentColor = if (isMine) {
+        if (isDarkTheme) GoScrapColors.EcoGreenBright else GoScrapColors.EcoGreenDark
+    } else {
+        GoScrapColors.EcoGreen
+    }
+    val replyBg = if (isMine) {
+        if (isDarkTheme) Color.Black.copy(alpha = 0.25f) else GoScrapColors.EcoGreenDark.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.background.copy(alpha = 0.6f)
+    }
+    val replyTextColor = if (isMine) {
+        if (isDarkTheme) GoScrapColors.White.copy(alpha = 0.92f) else GoScrapColors.EcoGreenDark
+    } else {
+        GoScrapColors.EcoGreen
+    }
+    val borderColor = if (isMine) {
+        if (isDarkTheme) GoScrapColors.EcoGreenBright.copy(alpha = 0.35f) else GoScrapColors.EcoGreen.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+    val errorColor = if (isMine && isDarkTheme) Color(0xFFFCA5A5) else GoScrapColors.ErrorCoral
     val imageModel = message.attachmentUrl.ifBlank { message.localAttachmentUri }
 
     Row(
@@ -505,19 +542,22 @@ private fun MessageBubble(
                 bottomStart = if (isMine) 16.dp else 4.dp,
                 bottomEnd = if (isMine) 4.dp else 16.dp,
             ),
-            colors = CardDefaults.cardColors(containerColor = bg),
+            colors = CardDefaults.cardColors(
+                containerColor = bg,
+                contentColor = contentColor,
+            ),
             border = BorderStroke(1.dp, borderColor),
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!message.replyPreview.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.background.copy(alpha = 0.6f),
+                        color = replyBg,
                     ) {
                         Text(
                             text = "↩ ${message.replyPreview}",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = GoScrapColors.EcoGreen,
+                            color = replyTextColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -539,7 +579,7 @@ private fun MessageBubble(
                     Text(
                         text = message.body,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = contentColor,
                     )
                 }
                 Row(
@@ -550,7 +590,7 @@ private fun MessageBubble(
                     Text(
                         text = PbHelpers.formatShortTime(message.createdIso),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = metaColor,
                     )
                     if (isMine) {
                         when (message.status) {
@@ -563,24 +603,24 @@ private fun MessageBubble(
                             "SENDING" -> CircularProgressIndicator(
                                 modifier = Modifier.size(12.dp),
                                 strokeWidth = 1.5.dp,
-                                color = GoScrapColors.EcoGreen,
+                                color = accentColor,
                             )
                             "SENT" -> Icon(
                                 Icons.Outlined.Done,
                                 contentDescription = "Sent",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = metaColor,
                                 modifier = Modifier.size(14.dp),
                             )
                             "DELIVERED" -> Icon(
                                 Icons.Outlined.DoneAll,
                                 contentDescription = "Delivered",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = metaColor,
                                 modifier = Modifier.size(14.dp),
                             )
                             "READ" -> Icon(
                                 Icons.Outlined.DoneAll,
                                 contentDescription = "Read",
-                                tint = GoScrapColors.EcoGreen,
+                                tint = accentColor,
                                 modifier = Modifier.size(14.dp),
                             )
                             "FAILED" -> Row(
@@ -590,11 +630,11 @@ private fun MessageBubble(
                                 Icon(
                                     Icons.Outlined.ErrorOutline,
                                     contentDescription = "Failed - tap to retry",
-                                    tint = GoScrapColors.ErrorCoral,
+                                    tint = errorColor,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Spacer(Modifier.width(2.dp))
-                                Text("Retry", style = MaterialTheme.typography.labelSmall, color = GoScrapColors.ErrorCoral)
+                                Text("Retry", style = MaterialTheme.typography.labelSmall, color = errorColor)
                             }
                         }
                     }
