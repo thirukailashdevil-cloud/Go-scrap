@@ -17,15 +17,12 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   AdminLoginDto,
   LoginDto,
-  LoginInitiateDto,
   LogoutDto,
   RefreshTokenDto,
   RegisterDto,
-  SendOtpChallengeDto,
   SendOtpDto,
   UpdateFcmTokenDto,
   UpdateProfileDto,
-  VerifyOtpChallengeDto,
   VerifyOtpDto,
 } from './auth.dto';
 import { AuthService } from './auth.service';
@@ -74,21 +71,6 @@ export class AuthController {
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(dto);
-  }
-
-  @Post('login/initiate')
-  loginInitiate(@Body() dto: LoginInitiateDto) {
-    return this.authService.initiateLogin(dto);
-  }
-
-  @Post('otp/send')
-  sendOtpChallenge(@Body() dto: SendOtpChallengeDto, @Req() req: Request) {
-    return this.authService.sendOtpChallenge(dto, this.extractClientIp(req));
-  }
-
-  @Post('otp/verify')
-  verifyOtpChallenge(@Body() dto: VerifyOtpChallengeDto) {
-    return this.authService.verifyOtpChallenge(dto);
   }
 
   @Post('admin/login')

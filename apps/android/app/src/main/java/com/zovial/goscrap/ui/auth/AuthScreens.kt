@@ -63,10 +63,6 @@ fun LoginScreen(
     onVerifyLoginOtp: (String, String) -> Unit,
     onChangeLoginEmail: () -> Unit,
     onLoginWithPassword: (String, String) -> Unit,
-    onInitiateTwoStepLogin: (String, String) -> Unit = onLoginWithPassword,
-    onSelectOtpChannel: (String) -> Unit = {},
-    onVerifyOtpChallenge: (String) -> Unit = {},
-    onCancelLoginChallenge: () -> Unit = {},
     onSecretAdminTrigger: () -> Unit,
     onRetryHealth: () -> Unit,
     onNavigateRegister: () -> Unit,
@@ -211,148 +207,6 @@ fun LoginScreen(
                 }
             }
 
-            val activeChallenge = state.loginChallenge
-            if (activeChallenge != null) {
-                if (state.otpChallengeId == null) {
-                    Text(
-                        text = "Verify your identity (${activeChallenge.goScrapId})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EcoDarkGreen,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { onSelectOtpChannel("PHONE") },
-                        enabled = !state.isLoading && activeChallenge.hasPhone,
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, EcoFieldBorder),
-                    ) {
-                        Icon(Icons.Outlined.Sms, contentDescription = null, tint = EcoLeafGreen)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (activeChallenge.hasPhone) {
-                                "Phone OTP (${activeChallenge.maskedPhone ?: ""})"
-                            } else {
-                                "No mobile number registered"
-                            },
-                            color = EcoDarkGreen,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = { onSelectOtpChannel("EMAIL") },
-                        enabled = !state.isLoading && activeChallenge.hasEmail,
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, EcoFieldBorder),
-                    ) {
-                        Icon(Icons.Outlined.MarkEmailRead, contentDescription = null, tint = EcoLeafGreen)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (activeChallenge.hasEmail) {
-                                "Email OTP (${activeChallenge.maskedEmail ?: ""})"
-                            } else {
-                                "No email registered"
-                            },
-                            color = EcoDarkGreen,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    TextButton(onClick = onCancelLoginChallenge) {
-                        Text("Back to Password Sign In", color = Color(0xFF64748B))
-                    }
-                } else {
-                    Text(
-                        text = "Enter 6-digit code sent to ${state.otpMaskedDestination.orEmpty()}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = EcoDarkGreen,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = otp,
-                        onValueChange = { input ->
-                            if (input.length <= 6 && input.all { it.isDigit() }) {
-                                otp = input
-                                onClearMessages()
-                            }
-                        },
-                        placeholder = { Text("6-digit OTP") },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.Pin, contentDescription = null, tint = Color(0xFF64748B))
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White.copy(alpha = 0.94f),
-                            focusedBorderColor = EcoLeafGreen,
-                            unfocusedBorderColor = EcoFieldBorder,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = {
-                                otp = ""
-                                onCancelLoginChallenge()
-                            },
-                        ) { Text("Start Over", color = Color(0xFF64748B)) }
-                        TextButton(
-                            onClick = {
-                                state.otpChallengeChannel?.let { onSelectOtpChannel(it) }
-                            },
-                            enabled = !state.isLoading && state.otpResendSecondsLeft == 0,
-                        ) {
-                            Text(
-                                text = if (state.otpResendSecondsLeft > 0) {
-                                    "Resend in ${state.otpResendSecondsLeft}s"
-                                } else {
-                                    "Resend OTP"
-                                },
-                                color = EcoLeafGreen,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Button(
-                        onClick = { onVerifyOtpChallenge(otp) },
-                        enabled = !state.isLoading,
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = EcoLeafGreen,
-                            contentColor = Color.White,
-                        ),
-                    ) {
-                        if (state.isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                        } else {
-                            Text("VERIFY & SIGN IN", fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                if (state.error != null) {
-                    AuthBanner(message = state.error, isError = true)
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (state.infoMessage != null) {
-                    AuthBanner(message = state.infoMessage, isError = false)
-                    Spacer(Modifier.height(10.dp))
-                }
-            } else {
             OutlinedTextField(
                 value = email,
                 onValueChange = {
@@ -482,7 +336,7 @@ fun LoginScreen(
                     when {
                         useOtpMode && !state.otpSentForLogin -> onSendLoginOtp(email)
                         useOtpMode && state.otpSentForLogin -> onVerifyLoginOtp(email, otp)
-                        else -> onInitiateTwoStepLogin(email, password)
+                        else -> onLoginWithPassword(email, password)
                     }
                 },
                 enabled = !state.isLoading,
@@ -516,7 +370,6 @@ fun LoginScreen(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-            }
             }
 
             // Debug-only quick sign-in excludes Admin completely per security policy

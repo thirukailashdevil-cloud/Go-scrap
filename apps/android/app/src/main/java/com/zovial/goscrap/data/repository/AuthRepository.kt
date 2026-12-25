@@ -164,53 +164,6 @@ class AuthRepository(
     suspend fun checkAgentRegistrationStatus(email: String): Result<AgentRegistrationStatusDto> =
         runCatching { api.getAgentRegistrationStatus(email.trim()) }
 
-    suspend fun initiateLogin(identifier: String, password: String): Result<LoginInitiateResponseDto> =
-        runCatching {
-            api.loginInitiate(
-                LoginInitiateRequestDto(
-                    identifier = identifier.trim(),
-                    password = password,
-                ),
-            )
-        }
-
-    suspend fun sendOtpChallenge(
-        channel: String,
-        purpose: String,
-        challengeToken: String? = null,
-        email: String? = null,
-        phone: String? = null,
-    ): Result<SendOtpChallengeResponseDto> = runCatching {
-        api.sendOtpChallenge(
-            SendOtpChallengeRequestDto(
-                channel = channel,
-                purpose = purpose,
-                challengeToken = challengeToken,
-                email = email?.trim()?.takeIf { it.isNotBlank() },
-                phone = phone?.trim()?.takeIf { it.isNotBlank() },
-            ),
-        )
-    }
-
-    suspend fun verifyLoginOtpChallenge(challengeId: String, otp: String): Result<UserDto> =
-        runCatching {
-            val deviceId = sessionStore.getOrCreateDeviceId()
-            val fcmToken = fetchFcmTokenOrNull()
-            val resp = api.verifyOtpChallenge(
-                VerifyOtpChallengeRequestDto(
-                    challengeId = challengeId,
-                    otp = otp.trim(),
-                    deviceId = deviceId,
-                    deviceName = deviceName(),
-                    fcmToken = fcmToken,
-                    deviceInfo = deviceName(),
-                ),
-            )
-            persistAuth(resp)
-            registerAuthenticatedDevice()
-            resp.user
-        }
-
     suspend fun login(email: String, password: String): Result<UserDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()

@@ -8,7 +8,6 @@ import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.data.local.UserSession
 import com.zovial.goscrap.data.remote.dto.AgentRegistrationRequestDto
 import com.zovial.goscrap.data.remote.dto.AgentRegistrationStatusDto
-import com.zovial.goscrap.data.remote.dto.LoginInitiateResponseDto
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,10 +31,6 @@ data class AuthUiState(
     val prefillEmail: String = "",
     val agentRequestSubmitted: AgentRegistrationRequestDto? = null,
     val agentStatusResult: AgentRegistrationStatusDto? = null,
-    val loginChallenge: LoginInitiateResponseDto? = null,
-    val otpChallengeId: String? = null,
-    val otpChallengeChannel: String? = null,
-    val otpMaskedDestination: String? = null,
 )
 
 class AuthViewModel(private val container: AppContainer) : ViewModel() {
@@ -147,111 +142,6 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                 )
             }
         }
-    }
-
-    fun initiateTwoStepLogin(identifier: String, password: String) {
-        val cleaned = identifier.trim()
-        if (cleaned.length < 3 || password.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = "Enter your GoScrap ID or email and password.")
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.initiateLogin(cleaned, password)
-                .onSuccess { challenge ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        loginChallenge = challenge,
-                        otpChallengeId = null,
-                        otpChallengeChannel = null,
-                        otpMaskedDestination = null,
-                        infoMessage = "Credentials verified. Choose how to receive your OTP.",
-                    )
-                }
-                .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Invalid credentials"),
-                    )
-                }
-        }
-    }
-
-    fun sendLoginOtpChallenge(channel: String) {
-        val challenge = _uiState.value.loginChallenge ?: return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.sendOtpChallenge(
-                channel = channel,
-                purpose = "LOGIN",
-                challengeToken = challenge.challengeToken,
-            ).onSuccess { sent ->
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    otpChallengeId = sent.challengeId,
-                    otpChallengeChannel = sent.channel,
-                    otpMaskedDestination = sent.maskedDestination,
-                    infoMessage = sent.message.ifBlank {
-                        if (channel == "PHONE") {
-                            "OTP sent successfully to your registered mobile number."
-                        } else {
-                            "Verification code sent to your registered email address."
-                        }
-                    },
-                )
-                startCooldown(sent.resendCooldownSeconds)
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = PbHelpers.parseErrorMessage(err, "Unable to send OTP. Please try again later."),
-                )
-            }
-        }
-    }
-
-    fun verifyLoginOtpChallenge(otp: String, onSuccess: (UserRole) -> Unit) {
-        val challengeId = _uiState.value.otpChallengeId ?: return
-        val cleaned = otp.trim()
-        if (cleaned.length != 6 || cleaned.any { !it.isDigit() }) {
-            _uiState.value = _uiState.value.copy(error = "Enter the 6-digit verification code.")
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
-            container.authRepository.verifyLoginOtpChallenge(challengeId, cleaned)
-                .onSuccess { user ->
-                    cooldownJob?.cancel()
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        loginChallenge = null,
-                        otpChallengeId = null,
-                        otpChallengeChannel = null,
-                        otpMaskedDestination = null,
-                        otpResendSecondsLeft = 0,
-                        prefillEmail = "",
-                    )
-                    onSuccess(UserRole.fromApi(user.role))
-                }
-                .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Incorrect OTP. Please try again."),
-                    )
-                }
-        }
-    }
-
-    fun resetLoginChallenge() {
-        cooldownJob?.cancel()
-        _uiState.value = _uiState.value.copy(
-            loginChallenge = null,
-            otpChallengeId = null,
-            otpChallengeChannel = null,
-            otpMaskedDestination = null,
-            otpResendSecondsLeft = 0,
-            error = null,
-            infoMessage = null,
-        )
     }
 
     fun changeLoginEmail() {

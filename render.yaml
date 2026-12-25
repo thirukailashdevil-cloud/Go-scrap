@@ -43,12 +43,6 @@ services:
         sync: false
       - key: EMAIL_FROM
         value: GoScrap <no-reply@mail.zovial.in>
-      - key: OTP_EMAIL_FROM
-        value: GoScrap <no-reply@mail.zovial.in>
-      - key: MSG91_AUTHKEY
-        sync: false
-      - key: MSG91_OTP_TEMPLATE_ID
-        sync: false
       - key: OTP_EXPIRY_MINUTES
         value: 5
       - key: OTP_TTL_SECONDS

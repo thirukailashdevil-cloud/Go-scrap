@@ -6,7 +6,6 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { EmailService } from './email.service';
 import { JwtStrategy } from './jwt.strategy';
-import { SmsService } from './sms.service';
 
 @Module({
   imports: [
@@ -22,7 +21,7 @@ import { SmsService } from './sms.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, EmailService, SmsService, JwtStrategy],
-  exports: [AuthService, EmailService, SmsService, JwtModule],
+  providers: [AuthService, EmailService, JwtStrategy],
+  exports: [AuthService, EmailService, JwtModule],
 })
 export class AuthModule {}
