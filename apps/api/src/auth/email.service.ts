@@ -43,7 +43,7 @@ export class EmailService {
     text: string;
     html: string;
     logLabel: string;
-  }): Promise<void> {
+  }): Promise<{ messageId: string | null }> {
     const resendKey = this.config.get<string>('RESEND_API_KEY', '').trim();
     const smtpHost = this.config.get<string>('SMTP_HOST', '').trim();
     const smtpPort = Number(this.config.get<string>('SMTP_PORT', '465'));
@@ -53,6 +53,7 @@ export class EmailService {
     const smtpUser = this.config.get<string>('SMTP_USER', '').trim();
     const smtpPass = this.config.get<string>('SMTP_PASS', '').trim();
     const fromAddress =
+      this.config.get<string>('OTP_EMAIL_FROM', '').trim() ||
       this.config.get<string>('EMAIL_FROM', '').trim() ||
       this.config.get<string>('SMTP_FROM', '').trim() ||
       (smtpUser
@@ -80,7 +81,7 @@ export class EmailService {
       this.logger.log(
         `Sent ${params.logLabel} email via Resend (messageId=${data?.id ?? 'unknown'}).`,
       );
-      return;
+      return { messageId: data?.id ?? null };
     }
 
     if (smtpHost && smtpUser && smtpPass) {
@@ -104,18 +105,19 @@ export class EmailService {
       this.logger.log(
         `Sent ${params.logLabel} email via SMTP (messageId=${info?.messageId ?? 'unknown'}).`,
       );
-      return;
+      return { messageId: info?.messageId ?? null };
     }
 
     this.logger.warn(
       'Email OTP requested without RESEND_API_KEY or SMTP_* configured.',
     );
     throw new ServiceUnavailableException(
-      'Email OTP service is not configured on the server. Set RESEND_API_KEY and EMAIL_FROM in environment variables.',
+      'Email OTP service is not configured on the server. Set RESEND_API_KEY and OTP_EMAIL_FROM in environment variables.',
     );
   }
 
-  async sendOtpEmail(params: SendOtpEmailParams): Promise<void> {
+  async sendOtpEmail(params: SendOtpEmailParams): Promise<{ messageId: string | null }> {
+    const isLogin = params.purpose === 'LOGIN';
     const actionLabel =
       params.purpose === 'AGENT_REGISTER'
         ? 'Pickup Agent registration'
@@ -125,26 +127,43 @@ export class EmailService {
     const greeting = params.recipientName?.trim()
       ? `Hello ${params.recipientName.trim()},`
       : 'Hello,';
-    const subject = 'GoScrap – Your Email Verification Code';
-    const text = [
-      greeting,
-      '',
-      'Welcome to GoScrap!',
-      `Thank you for registering with us for your ${actionLabel}.`,
-      '',
-      'Your email verification code is:',
-      params.otp,
-      '',
-      `This verification code expires in ${params.expiresMinutes} minutes.`,
-      '',
-      'Security information:',
-      'Do not share this code with anyone.',
-      'GoScrap support will never ask you for your OTP.',
-      'If you did not request this code, please ignore this email.',
-      '',
-      'Thank you,',
-      'GoScrap Team',
-    ].join('\n');
+    const subject = isLogin
+      ? 'GoScrap Login Verification Code'
+      : 'GoScrap – Your Email Verification Code';
+    const text = isLogin
+      ? [
+          'Hello,',
+          '',
+          'Your GoScrap account verification code is:',
+          '',
+          params.otp,
+          '',
+          `This code expires in ${params.expiresMinutes} minutes.`,
+          '',
+          'Do not share this code with anyone.',
+          '',
+          'Thank you,',
+          'GoScrap Security Team.',
+        ].join('\n')
+      : [
+          greeting,
+          '',
+          'Welcome to GoScrap!',
+          `Thank you for registering with us for your ${actionLabel}.`,
+          '',
+          'Your email verification code is:',
+          params.otp,
+          '',
+          `This verification code expires in ${params.expiresMinutes} minutes.`,
+          '',
+          'Security information:',
+          'Do not share this code with anyone.',
+          'GoScrap support will never ask you for your OTP.',
+          'If you did not request this code, please ignore this email.',
+          '',
+          'Thank you,',
+          'GoScrap Team',
+        ].join('\n');
 
     const html = `
 <!DOCTYPE html>
@@ -174,7 +193,7 @@ export class EmailService {
 </body>
 </html>`.trim();
 
-    await this.sendEmail({
+    return this.sendEmail({
       to: params.to,
       subject,
       text,

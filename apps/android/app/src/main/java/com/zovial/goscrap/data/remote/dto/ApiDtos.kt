@@ -130,6 +130,54 @@ data class RegisterRequestDto(
 )
 
 @Serializable
+data class LoginInitiateRequestDto(
+    val identifier: String,
+    val password: String,
+)
+
+@Serializable
+data class LoginInitiateResponseDto(
+    val challengeToken: String = "",
+    val goScrapId: String = "",
+    val hasPhone: Boolean = false,
+    val maskedPhone: String? = null,
+    val hasEmail: Boolean = false,
+    val maskedEmail: String? = null,
+    val smsConfigured: Boolean = false,
+    val emailConfigured: Boolean = false,
+)
+
+@Serializable
+data class SendOtpChallengeRequestDto(
+    val channel: String, // "PHONE" | "EMAIL"
+    val purpose: String, // "LOGIN" | "REGISTER" | "AGENT_REGISTER"
+    val challengeToken: String? = null,
+    val email: String? = null,
+    val phone: String? = null,
+)
+
+@Serializable
+data class SendOtpChallengeResponseDto(
+    val ok: Boolean = true,
+    val challengeId: String = "",
+    val channel: String = "",
+    val maskedDestination: String = "",
+    val expiresInSeconds: Int = 300,
+    val resendCooldownSeconds: Int = 60,
+    val message: String = "",
+)
+
+@Serializable
+data class VerifyOtpChallengeRequestDto(
+    val challengeId: String,
+    val otp: String,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val fcmToken: String? = null,
+    val deviceInfo: String? = "Android",
+)
+
+@Serializable
 data class LoginRequestDto(
     val email: String,
     val password: String,

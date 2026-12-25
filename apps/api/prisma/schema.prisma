@@ -67,6 +67,11 @@ enum OtpPurpose {
   AGENT_REGISTER
 }
 
+enum OtpChannel {
+  EMAIL
+  PHONE
+}
+
 enum AgentRequestStatus {
   DRAFT
   SUBMITTED
@@ -87,6 +92,7 @@ model User {
   phone                String?
   role                 UserRole  @default(CUSTOMER)
   isEmailVerified      Boolean   @default(false) @map("is_email_verified")
+  isPhoneVerified      Boolean   @default(false) @map("is_phone_verified")
   showOnlineStatus     Boolean   @default(true) @map("show_online_status")
   showLastSeen         Boolean   @default(true) @map("show_last_seen")
   notificationsEnabled Boolean   @default(true) @map("notifications_enabled")
@@ -163,6 +169,31 @@ model EmailOtp {
   @@index([email, purpose, createdAt])
   @@index([requestIp, createdAt])
   @@map("email_otps")
+}
+
+model OtpChallenge {
+  id                String     @id @default(uuid()) @db.Uuid
+  userId            String?    @map("user_id") @db.Uuid
+  purpose           OtpPurpose
+  channel           OtpChannel
+  destination       String
+  maskedDestination String     @map("masked_destination")
+  otpHash           String?    @map("otp_hash")
+  providerName      String     @map("provider_name")
+  providerRequestId String?    @map("provider_request_id")
+  deliveryStatus    String     @default("PENDING") @map("delivery_status")
+  attempts          Int        @default(0)
+  maxAttempts       Int        @default(5) @map("max_attempts")
+  expiresAt         DateTime   @map("expires_at")
+  verifiedAt        DateTime?  @map("verified_at")
+  usedAt            DateTime?  @map("used_at")
+  requestIp         String?    @map("request_ip")
+  createdAt         DateTime   @default(now()) @map("created_at")
+
+  @@index([userId, purpose, createdAt])
+  @@index([destination, channel, createdAt])
+  @@index([requestIp, createdAt])
+  @@map("otp_challenges")
 }
 
 model UserDevice {

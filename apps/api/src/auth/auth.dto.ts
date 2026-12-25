@@ -1,11 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { OtpPurpose } from '@prisma/client';
+import { OtpChannel, OtpPurpose } from '@prisma/client';
 import {
   IsBoolean,
   IsEmail,
   IsEnum,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   MinLength,
 } from 'class-validator';
@@ -286,6 +287,74 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   phone?: string;
+}
+
+export class LoginInitiateDto {
+  @ApiProperty({ example: 'GS-100001 or customer@goscrap.in' })
+  @IsString()
+  @MinLength(3)
+  identifier: string;
+
+  @ApiProperty({ example: 'GoScrap@2026' })
+  @IsString()
+  @MinLength(1)
+  password: string;
+}
+
+export class SendOtpChallengeDto {
+  @ApiProperty({ enum: OtpChannel })
+  @IsEnum(OtpChannel)
+  channel: OtpChannel;
+
+  @ApiProperty({ enum: OtpPurpose })
+  @IsEnum(OtpPurpose)
+  purpose: OtpPurpose;
+
+  @ApiPropertyOptional({ description: 'Signed token returned by POST /auth/login/initiate (required for LOGIN).' })
+  @IsOptional()
+  @IsString()
+  challengeToken?: string;
+
+  @ApiPropertyOptional({ example: 'customer@example.com' })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({ example: '+919876543210' })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+}
+
+export class VerifyOtpChallengeDto {
+  @ApiProperty()
+  @IsUUID()
+  challengeId: string;
+
+  @ApiProperty({ example: '123456' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'OTP must be a 6-digit numeric code' })
+  otp: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  fcmToken?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  deviceInfo?: string;
 }
 
 export class UpdateFcmTokenDto {

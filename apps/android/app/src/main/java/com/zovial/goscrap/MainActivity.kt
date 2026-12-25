@@ -391,6 +391,22 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onInitiateTwoStepLogin = { identifier, pass ->
+                                    authViewModel.initiateTwoStepLogin(identifier, pass)
+                                },
+                                onSelectOtpChannel = { channel ->
+                                    authViewModel.sendLoginOtpChallenge(channel)
+                                },
+                                onVerifyOtpChallenge = { otpCode ->
+                                    authViewModel.verifyLoginOtpChallenge(otpCode) { role ->
+                                        navController.navigate(homeForRole(role)) {
+                                            popUpTo(Routes.LOGIN) { inclusive = true }
+                                        }
+                                    }
+                                },
+                                onCancelLoginChallenge = {
+                                    authViewModel.resetLoginChallenge()
+                                },
                                 onSecretAdminTrigger = {
                                     authViewModel.clearMessages()
                                     navController.navigate(Routes.ADMIN_AUTH)

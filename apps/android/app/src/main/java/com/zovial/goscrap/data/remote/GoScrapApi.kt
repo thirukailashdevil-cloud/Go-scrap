@@ -32,6 +32,15 @@ interface GoScrapApi {
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequestDto): AuthResponseDto
 
+    @POST("auth/login/initiate")
+    suspend fun loginInitiate(@Body body: LoginInitiateRequestDto): LoginInitiateResponseDto
+
+    @POST("auth/otp/send")
+    suspend fun sendOtpChallenge(@Body body: SendOtpChallengeRequestDto): SendOtpChallengeResponseDto
+
+    @POST("auth/otp/verify")
+    suspend fun verifyOtpChallenge(@Body body: VerifyOtpChallengeRequestDto): AuthResponseDto
+
     @POST("auth/admin/login")
     suspend fun adminLogin(@Body body: AdminLoginRequestDto): AuthResponseDto
 
