@@ -84,20 +84,11 @@ fun LoginScreen(
             title = { Text("Forgot Password?") },
             text = {
                 Text(
-                    "You can sign in immediately using Email OTP (switch to \"Sign in with Email OTP\" on this screen) or contact GoScrap Support (${BuildConfig.SUPPORT_EMAIL}) to reset your password.",
+                    "Please contact GoScrap Support (${BuildConfig.SUPPORT_EMAIL}) to reset your password.",
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showForgotPasswordDialog = false
-                        useOtpMode = true
-                        onClearMessages()
-                    },
-                ) { Text("Use Email OTP", color = EcoLeafGreen) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showForgotPasswordDialog = false }) { Text("Close") }
+                TextButton(onClick = { showForgotPasswordDialog = false }) { Text("Close", color = EcoLeafGreen) }
             },
         )
     }
@@ -181,31 +172,7 @@ fun LoginScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = {
-                        useOtpMode = !useOtpMode
-                        onClearMessages()
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Icon(
-                        imageVector = if (useOtpMode) Icons.Outlined.Lock else Icons.Outlined.MarkEmailRead,
-                        contentDescription = null,
-                        tint = EcoLeafGreen,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (useOtpMode) "Use Password instead" else "Sign in with Email OTP",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = EcoLeafGreen,
-                    )
-                }
-            }
+            // Email & Phone SMS OTP login temporarily disabled — direct GoScrap ID / Email + Password login active.
 
             OutlinedTextField(
                 value = email,
