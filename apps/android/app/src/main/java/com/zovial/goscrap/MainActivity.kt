@@ -19,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -29,6 +32,8 @@ import androidx.navigation.navArgument
 import com.google.firebase.messaging.FirebaseMessaging
 import com.zovial.goscrap.core.theme.GoScrapColors
 import com.zovial.goscrap.core.theme.GoScrapTheme
+import com.zovial.goscrap.core.util.AppUpdateManager
+import com.zovial.goscrap.core.util.AppUpdateState
 import com.zovial.goscrap.data.local.UserRole
 import com.zovial.goscrap.notifications.GoScrapFirebaseMessagingService
 import com.zovial.goscrap.ui.admin.AdminDashboardScreen
@@ -47,6 +52,7 @@ import com.zovial.goscrap.ui.chat.ChatDetailScreen
 import com.zovial.goscrap.ui.chat.ChatInboxScreen
 import com.zovial.goscrap.ui.chat.ChatViewModel
 import com.zovial.goscrap.ui.chat.NewChatScreen
+import com.zovial.goscrap.ui.components.AppUpdateDialog
 import com.zovial.goscrap.ui.home.HomeScreen
 import com.zovial.goscrap.ui.materials.MaterialsScreen
 import com.zovial.goscrap.ui.navigation.MainScaffold
@@ -150,6 +156,50 @@ class MainActivity : ComponentActivity() {
             var preselectedPickupMaterial by remember { mutableStateOf<String?>(null) }
 
             val coroutineScope = rememberCoroutineScope()
+            var updateState by remember { mutableStateOf<AppUpdateState>(AppUpdateState.Idle) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(Unit) {
+                val remote = AppUpdateManager.checkForUpdate(container.api)
+                if (remote != null) {
+                    updateState = AppUpdateState.Available(remote)
+                }
+            }
+
+            DisposableEffect(lifecycleOwner, updateState) {
+                val observer = LifecycleEventObserver { _, event ->
+                    val current = updateState
+                    if (event == Lifecycle.Event.ON_RESUME &&
+                        current is AppUpdateState.NeedsInstallPermission &&
+                        AppUpdateManager.canInstallPackages(this@MainActivity)
+                    ) {
+                        updateState = AppUpdateState.ReadyToInstall(current.info, current.apkFile)
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            val startUpdateDownload: (com.zovial.goscrap.data.remote.dto.AppVersionResponseDto) -> Unit = { info ->
+                updateState = AppUpdateState.Downloading(info, 0f)
+                coroutineScope.launch {
+                    AppUpdateManager.downloadApk(this@MainActivity, info) { progress ->
+                        updateState = AppUpdateState.Downloading(info, progress)
+                    }.onSuccess { apkFile ->
+                        if (AppUpdateManager.canInstallPackages(this@MainActivity)) {
+                            updateState = AppUpdateState.ReadyToInstall(info, apkFile)
+                            AppUpdateManager.launchInstaller(this@MainActivity, apkFile)
+                        } else {
+                            updateState = AppUpdateState.NeedsInstallPermission(info, apkFile)
+                        }
+                    }.onFailure { err ->
+                        updateState = AppUpdateState.Failed(
+                            info = info,
+                            message = err.message ?: "Unable to download the update.",
+                        )
+                    }
+                }
+            }
 
             LaunchedEffect(session.isLoggedIn, session.userId, session.role) {
                 if (session.isLoggedIn) {
@@ -720,6 +770,26 @@ class MainActivity : ComponentActivity() {
                 ) {
                     contentNav()
                 }
+
+                AppUpdateDialog(
+                    state = updateState,
+                    onStartDownload = {
+                        val info = when (val s = updateState) {
+                            is AppUpdateState.Available -> s.info
+                            is AppUpdateState.Failed -> s.info
+                            else -> null
+                        }
+                        if (info != null) startUpdateDownload(info)
+                    },
+                    onOpenPermissionSettings = {
+                        AppUpdateManager.openInstallPermissionSettings(this@MainActivity)
+                    },
+                    onInstallNow = {
+                        val s = updateState as? AppUpdateState.ReadyToInstall ?: return@AppUpdateDialog
+                        AppUpdateManager.launchInstaller(this@MainActivity, s.apkFile)
+                    },
+                    onDismiss = { updateState = AppUpdateState.Idle },
+                )
             }
         }
     }

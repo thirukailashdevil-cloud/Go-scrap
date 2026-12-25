@@ -55,3 +55,15 @@ services:
         sync: false
       - key: BOOTSTRAP_ADMIN_PASSWORD
         sync: false
+      - key: ANDROID_LATEST_VERSION_CODE
+        value: "0"
+      - key: ANDROID_LATEST_VERSION_NAME
+        value: 1.0.5
+      - key: ANDROID_APK_URL
+        value: https://scyqsltjogmpmdqvsnrr.supabase.co/storage/v1/object/public/goscrap-uploads/releases/GoScrap-online.apk
+      - key: ANDROID_FORCE_UPDATE
+        value: "false"
+      - key: ANDROID_RELEASE_NOTES
+        value: Grouped chat notifications, inline reply, dark-mode outgoing bubble fix, and in-app updates.
+      - key: ANDROID_APK_SHA256
+        sync: false

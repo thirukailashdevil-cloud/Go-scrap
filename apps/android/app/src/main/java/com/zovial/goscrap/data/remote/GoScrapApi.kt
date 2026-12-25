@@ -10,6 +10,9 @@ interface GoScrapApi {
     @GET("health")
     suspend fun health(): HealthResponseDto
 
+    @GET("health/app-version")
+    suspend fun getAppVersion(): AppVersionResponseDto
+
     // --- Auth & Profile ---
     @GET("auth/config")
     suspend fun authConfig(): AuthConfigResponseDto

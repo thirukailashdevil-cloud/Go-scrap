@@ -10,6 +10,16 @@ data class HealthResponseDto(
 )
 
 @Serializable
+data class AppVersionResponseDto(
+    val latestVersionCode: Int = 0,
+    val latestVersionName: String = "",
+    val apkUrl: String = "",
+    val forceUpdate: Boolean = false,
+    val releaseNotes: String = "",
+    val sha256: String? = null,
+)
+
+@Serializable
 data class UserDto(
     val id: String = "",
     val goScrapId: String = "",

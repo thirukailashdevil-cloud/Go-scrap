@@ -14,8 +14,8 @@ android {
         applicationId = "com.emergent.scrapifypickup.j88y76"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
 
         buildConfigField("String", "API_BASE_URL", "\"https://go-scrap.onrender.com/api/v1/\"")
         buildConfigField("String", "SOCKET_URL", "\"https://go-scrap.onrender.com\"")
