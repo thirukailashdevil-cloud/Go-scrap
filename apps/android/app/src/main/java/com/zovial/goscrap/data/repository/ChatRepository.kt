@@ -13,14 +13,20 @@ import com.zovial.goscrap.data.remote.dto.ArchiveConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
 import com.zovial.goscrap.data.remote.dto.ChatReactionDto
+import com.zovial.goscrap.data.remote.dto.ConversationMediaResponseDto
+import com.zovial.goscrap.data.remote.dto.ConversationStorageResponseDto
 import com.zovial.goscrap.data.remote.dto.CreateConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.CreateCustomFilterRequestDto
 import com.zovial.goscrap.data.remote.dto.CreateDirectConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.CustomFilterDto
 import com.zovial.goscrap.data.remote.dto.EditMessageRequestDto
+import com.zovial.goscrap.data.remote.dto.FavouriteConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.ForwardMessageRequestDto
 import com.zovial.goscrap.data.remote.dto.MuteConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.PinConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
 import com.zovial.goscrap.data.remote.dto.ToggleReactionRequestDto
+import com.zovial.goscrap.data.remote.dto.UpdateConversationPreferencesRequestDto
 import com.zovial.goscrap.notifications.ChatNotificationManager
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -400,6 +406,66 @@ class ChatRepository(
         db.conversationDao().updateArchive(conversationId, isArchived)
     }
 
+    suspend fun toggleConversationFavourite(conversationId: String, isFavourite: Boolean): Result<Unit> = runCatching {
+        api.updateConversationFavourite(conversationId, FavouriteConversationRequestDto(isFavourite))
+        db.conversationDao().updateFavourite(conversationId, isFavourite)
+    }
+
+    suspend fun updateConversationPreferences(
+        conversationId: String,
+        mediaVisibility: String? = null,
+        wallpaperKey: String? = null,
+        messageTone: String? = null,
+        messageVibrate: Boolean? = null,
+        callTone: String? = null,
+        callVibrate: Boolean? = null,
+    ): Result<Unit> = runCatching {
+        val resp = api.updateConversationPreferences(
+            conversationId,
+            UpdateConversationPreferencesRequestDto(
+                mediaVisibility = mediaVisibility,
+                wallpaperKey = wallpaperKey,
+                messageTone = messageTone,
+                messageVibrate = messageVibrate,
+                callTone = callTone,
+                callVibrate = callVibrate,
+            ),
+        )
+        db.conversationDao().updatePreferences(
+            id = conversationId,
+            mediaVisibility = resp.mediaVisibility,
+            wallpaperKey = resp.wallpaperKey,
+            messageTone = resp.messageTone,
+            messageVibrate = resp.messageVibrate,
+            callTone = resp.callTone,
+            callVibrate = resp.callVibrate,
+        )
+    }
+
+    suspend fun getConversationMedia(
+        conversationId: String,
+        category: String,
+        query: String? = null,
+    ): Result<ConversationMediaResponseDto> = runCatching {
+        api.getConversationMedia(conversationId, category, query?.takeIf { it.isNotBlank() })
+    }
+
+    suspend fun getConversationStorage(conversationId: String): Result<ConversationStorageResponseDto> = runCatching {
+        api.getConversationStorage(conversationId)
+    }
+
+    suspend fun listCustomFilters(): Result<List<CustomFilterDto>> = runCatching {
+        api.listCustomFilters()
+    }
+
+    suspend fun createCustomFilter(name: String, conversationIds: List<String>): Result<CustomFilterDto> = runCatching {
+        api.createCustomFilter(CreateCustomFilterRequestDto(name = name.trim(), conversationIds = conversationIds))
+    }
+
+    suspend fun deleteCustomFilter(filterId: String): Result<Unit> = runCatching {
+        api.deleteCustomFilter(filterId)
+    }
+
     suspend fun editMessage(serverId: String, newBody: String): Result<Unit> = runCatching {
         val updated = api.editMessage(serverId, EditMessageRequestDto(newBody.trim()))
         db.messageDao().updateEdited(serverId, updated.body, updated.editedAt ?: java.time.Instant.now().toString())
@@ -480,6 +546,13 @@ class ChatRepository(
             mutedUntil = mutedUntil,
             isPinned = isPinned,
             isArchived = isArchived,
+            isFavourite = isFavourite,
+            mediaVisibility = mediaVisibility,
+            wallpaperKey = wallpaperKey,
+            messageTone = messageTone,
+            messageVibrate = messageVibrate,
+            callTone = callTone,
+            callVibrate = callVibrate,
         )
     }
 

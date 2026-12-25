@@ -262,4 +262,134 @@ describe('ChatService (Mute, Dismiss, Unread Summary & Sync)', () => {
     expect(starred.ok).toBe(true);
     expect(starred.isStarred).toBe(true);
   });
+
+  it('toggles conversation favourites and persists per-conversation preferences', async () => {
+    const prisma: any = {
+      chatParticipant: {
+        findUnique: jest.fn().mockResolvedValue({ conversationId: 'conv-1', userId: 'user-1' }),
+        update: jest.fn().mockResolvedValue({
+          conversationId: 'conv-1',
+          isFavourite: true,
+          mediaVisibility: 'NO',
+          wallpaperKey: 'MINT',
+          messageTone: 'content://settings/system/notification_sound',
+          messageVibrate: false,
+          callTone: null,
+          callVibrate: true,
+        }),
+      },
+    };
+    const service = new ChatService(prisma, {} as any, {} as any);
+
+    const favRes = await service.updateConversationFavourite('user-1', 'conv-1', true);
+    expect(favRes).toEqual({ ok: true, conversationId: 'conv-1', isFavourite: true });
+
+    const prefRes = await service.updateConversationPreferences('user-1', 'conv-1', {
+      mediaVisibility: 'NO',
+      wallpaperKey: 'MINT',
+      messageVibrate: false,
+    });
+    expect(prefRes.ok).toBe(true);
+    expect(prefRes.mediaVisibility).toBe('NO');
+    expect(prefRes.wallpaperKey).toBe('MINT');
+    expect(prefRes.messageVibrate).toBe(false);
+  });
+
+  it('returns SSRF-safe LINKS and real media/storage aggregates from DB', async () => {
+    const now = new Date('2026-12-25T12:00:00.000Z');
+    const prisma: any = {
+      chatParticipant: {
+        findUnique: jest.fn().mockResolvedValue({ conversationId: 'conv-1', userId: 'user-1' }),
+      },
+      chatMessage: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'm1',
+            senderId: 'user-2',
+            createdAt: now,
+            body: 'Check https://goscrap.in/rates and javascript:alert(1) and file:///etc/passwd and http://example.org/info',
+            sender: { id: 'user-2', fullName: 'Bob' },
+          },
+        ]),
+      },
+      chatAttachment: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'a1',
+            messageId: 'm2',
+            fileName: 'photo.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 204800,
+            url: 'https://r2.example/photo.jpg',
+            message: {
+              id: 'm2',
+              senderId: 'user-1',
+              createdAt: now,
+              sender: { id: 'user-1', fullName: 'Alice' },
+            },
+          },
+          {
+            id: 'a2',
+            messageId: 'm3',
+            fileName: 'clip.mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 1048576,
+            url: 'https://r2.example/clip.mp4',
+            message: {
+              id: 'm3',
+              senderId: 'user-2',
+              createdAt: now,
+              sender: { id: 'user-2', fullName: 'Bob' },
+            },
+          },
+        ]),
+      },
+    };
+    const service = new ChatService(prisma, {} as any, {} as any);
+
+    const links = await service.getConversationMedia('user-1', 'conv-1', 'LINKS');
+    expect(links.category).toBe('LINKS');
+    expect(links.items.map((i: any) => i.domain)).toEqual(['goscrap.in', 'example.org']);
+
+    const stickers = await service.getConversationMedia('user-1', 'conv-1', 'STICKERS');
+    expect(stickers).toEqual({ category: 'STICKERS', items: [] });
+
+    const photos = await service.getConversationMedia('user-1', 'conv-1', 'PHOTOS', 'bob');
+    expect(photos.category).toBe('PHOTOS');
+    expect(photos.items).toHaveLength(1);
+
+    const storage = await service.getConversationStorage('user-1', 'conv-1');
+    expect(storage.totalBytes).toBe(204800 + 1048576);
+    expect(storage.itemCount).toBe(2);
+  });
+
+  it('filters custom filter conversationIds to only actual memberships', async () => {
+    const now = new Date('2026-12-25T12:00:00.000Z');
+    const prisma: any = {
+      chatParticipant: {
+        findMany: jest.fn().mockResolvedValue([{ conversationId: 'conv-1' }]),
+      },
+      chatCustomFilter: {
+        create: jest.fn().mockResolvedValue({
+          id: 'flt-1',
+          name: 'VIP',
+          conversationIdsJson: ['conv-1'],
+          createdAt: now,
+        }),
+      },
+    };
+    const service = new ChatService(prisma, {} as any, {} as any);
+
+    const created = await service.createCustomFilter('user-1', 'VIP', ['conv-1', 'conv-outsider']);
+    expect(created.conversationIds).toEqual(['conv-1']);
+    expect(prisma.chatCustomFilter.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 'user-1',
+          name: 'VIP',
+          conversationIdsJson: ['conv-1'],
+        }),
+      }),
+    );
+  });
 });

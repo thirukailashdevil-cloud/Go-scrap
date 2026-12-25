@@ -161,6 +161,13 @@ export class ChatService {
       isPinned: Boolean(selfParticipant?.isPinned),
       pinnedAt: selfParticipant?.pinnedAt ?? null,
       isArchived: Boolean(selfParticipant?.isArchived),
+      isFavourite: Boolean(selfParticipant?.isFavourite),
+      mediaVisibility: selfParticipant?.mediaVisibility ?? 'DEFAULT',
+      wallpaperKey: selfParticipant?.wallpaperKey ?? 'DEFAULT',
+      messageTone: selfParticipant?.messageTone ?? null,
+      messageVibrate: selfParticipant?.messageVibrate ?? true,
+      callTone: selfParticipant?.callTone ?? null,
+      callVibrate: selfParticipant?.callVibrate ?? true,
       viewerId,
     };
   }
@@ -1294,5 +1301,270 @@ export class ChatService {
       body: forwardedText,
       messageType: source.messageType,
     });
+  }
+
+  async updateConversationFavourite(
+    userId: string,
+    conversationId: string,
+    isFavourite: boolean,
+  ) {
+    await this.ensureParticipant(conversationId, userId);
+    await this.prisma.chatParticipant.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: { isFavourite },
+    });
+    return { ok: true, conversationId, isFavourite };
+  }
+
+  async updateConversationPreferences(
+    userId: string,
+    conversationId: string,
+    dto: {
+      mediaVisibility?: 'DEFAULT' | 'YES' | 'NO';
+      wallpaperKey?: string;
+      messageTone?: string | null;
+      messageVibrate?: boolean;
+      callTone?: string | null;
+      callVibrate?: boolean;
+    },
+  ) {
+    await this.ensureParticipant(conversationId, userId);
+    const updated = await this.prisma.chatParticipant.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: {
+        ...(dto.mediaVisibility !== undefined ? { mediaVisibility: dto.mediaVisibility } : {}),
+        ...(dto.wallpaperKey !== undefined ? { wallpaperKey: dto.wallpaperKey.trim().slice(0, 40) || 'DEFAULT' } : {}),
+        ...(dto.messageTone !== undefined ? { messageTone: dto.messageTone?.trim().slice(0, 240) || null } : {}),
+        ...(dto.messageVibrate !== undefined ? { messageVibrate: Boolean(dto.messageVibrate) } : {}),
+        ...(dto.callTone !== undefined ? { callTone: dto.callTone?.trim().slice(0, 240) || null } : {}),
+        ...(dto.callVibrate !== undefined ? { callVibrate: Boolean(dto.callVibrate) } : {}),
+      },
+      select: {
+        conversationId: true,
+        isFavourite: true,
+        mediaVisibility: true,
+        wallpaperKey: true,
+        messageTone: true,
+        messageVibrate: true,
+        callTone: true,
+        callVibrate: true,
+      },
+    });
+    return { ok: true, ...updated };
+  }
+
+  /**
+   * Returns real shared media metadata grouped by category (PHOTOS | VIDEOS | DOCS | LINKS | STICKERS).
+   * For LINKS, strictly extracts safe http(s) URLs without performing any server-side URL fetch (SSRF-safe).
+   */
+  async getConversationMedia(
+    userId: string,
+    conversationId: string,
+    category?: string,
+    query?: string,
+  ) {
+    await this.ensureParticipant(conversationId, userId);
+    const normalizedCat = (category || 'PHOTOS').toUpperCase();
+    const search = (query || '').trim().toLowerCase();
+
+    if (normalizedCat === 'LINKS') {
+      const messages = await this.prisma.chatMessage.findMany({
+        where: {
+          conversationId,
+          deletedAt: null,
+          OR: [
+            { body: { contains: 'https://', mode: 'insensitive' } },
+            { body: { contains: 'http://', mode: 'insensitive' } },
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 150,
+        include: {
+          sender: { select: { id: true, fullName: true } },
+        },
+      });
+      const urlRegex = /https?:\/\/[^\s<>"')]+/gi;
+      const items: Array<{
+        id: string;
+        messageId: string;
+        url: string;
+        domain: string;
+        title: string;
+        senderId: string;
+        senderName: string;
+        createdAt: string;
+      }> = [];
+      for (const m of messages) {
+        const matches = m.body.match(urlRegex) || [];
+        for (const raw of matches) {
+          try {
+            const parsed = new URL(raw);
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+            const entry = {
+              id: `${m.id}:${raw}`,
+              messageId: m.id,
+              url: parsed.toString(),
+              domain: parsed.hostname.replace(/^www\./, ''),
+              title: parsed.hostname.replace(/^www\./, ''),
+              senderId: m.senderId,
+              senderName: m.sender.fullName,
+              createdAt: m.createdAt.toISOString(),
+            };
+            if (
+              !search ||
+              entry.url.toLowerCase().includes(search) ||
+              entry.domain.toLowerCase().includes(search) ||
+              entry.senderName.toLowerCase().includes(search)
+            ) {
+              items.push(entry);
+            }
+          } catch {
+            // Skip malformed URLs
+          }
+        }
+      }
+      return { category: 'LINKS', items };
+    }
+
+    if (normalizedCat === 'STICKERS') {
+      // Stickers category ready with honest empty list until dedicated sticker packs are uploaded.
+      return { category: 'STICKERS', items: [] };
+    }
+
+    const attachments = await this.prisma.chatAttachment.findMany({
+      where: {
+        message: { conversationId, deletedAt: null },
+        ...(normalizedCat === 'PHOTOS'
+          ? { mimeType: { startsWith: 'image/' } }
+          : normalizedCat === 'VIDEOS'
+            ? { mimeType: { startsWith: 'video/' } }
+            : {
+                NOT: [
+                  { mimeType: { startsWith: 'image/' } },
+                  { mimeType: { startsWith: 'video/' } },
+                ],
+              }),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: {
+        message: {
+          select: {
+            id: true,
+            body: true,
+            senderId: true,
+            createdAt: true,
+            sender: { select: { id: true, fullName: true } },
+          },
+        },
+      },
+    });
+
+    const items = attachments
+      .map((a) => ({
+        id: a.id,
+        messageId: a.messageId,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        url: a.url,
+        senderId: a.message.senderId,
+        senderName: a.message.sender.fullName,
+        createdAt: a.message.createdAt.toISOString(),
+      }))
+      .filter(
+        (item) =>
+          !search ||
+          item.fileName.toLowerCase().includes(search) ||
+          item.senderName.toLowerCase().includes(search),
+      );
+
+    return { category: normalizedCat, items };
+  }
+
+  async getConversationStorage(userId: string, conversationId: string) {
+    await this.ensureParticipant(conversationId, userId);
+    const attachments = await this.prisma.chatAttachment.findMany({
+      where: { message: { conversationId, deletedAt: null } },
+      orderBy: { sizeBytes: 'desc' },
+      include: {
+        message: {
+          select: {
+            id: true,
+            senderId: true,
+            createdAt: true,
+            sender: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    const totalBytes = attachments.reduce((sum, a) => sum + (a.sizeBytes || 0), 0);
+    return {
+      conversationId,
+      totalBytes,
+      itemCount: attachments.length,
+      items: attachments.map((a) => ({
+        id: a.id,
+        messageId: a.messageId,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        url: a.url,
+        senderId: a.message.senderId,
+        senderName: a.message.sender.fullName,
+        createdAt: a.message.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async listCustomFilters(userId: string) {
+    const rows = await this.prisma.chatCustomFilter.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'asc' },
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      conversationIds: Array.isArray(r.conversationIdsJson)
+        ? (r.conversationIdsJson as string[])
+        : [],
+      createdAt: r.createdAt.toISOString(),
+    }));
+  }
+
+  async createCustomFilter(
+    userId: string,
+    name: string,
+    conversationIds: string[],
+  ) {
+    const cleanedName = (name || '').trim().slice(0, 32);
+    if (!cleanedName) {
+      throw new BadRequestException('Filter name is required');
+    }
+    const memberships = await this.prisma.chatParticipant.findMany({
+      where: { userId, conversationId: { in: conversationIds } },
+      select: { conversationId: true },
+    });
+    const allowedIds = memberships.map((m) => m.conversationId);
+    const created = await this.prisma.chatCustomFilter.create({
+      data: {
+        userId,
+        name: cleanedName,
+        conversationIdsJson: allowedIds,
+      },
+    });
+    return {
+      id: created.id,
+      name: created.name,
+      conversationIds: allowedIds,
+      createdAt: created.createdAt.toISOString(),
+    };
+  }
+
+  async deleteCustomFilter(userId: string, filterId: string) {
+    await this.prisma.chatCustomFilter.deleteMany({
+      where: { id: filterId, userId },
+    });
+    return { ok: true };
   }
 }

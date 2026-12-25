@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,12 +30,21 @@ import com.zovial.goscrap.GoScrapApp
 import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.db.ConversationEntity
 import com.zovial.goscrap.data.local.db.MessageEntity
+import com.zovial.goscrap.data.remote.dto.CustomFilterDto
 import com.zovial.goscrap.ui.components.EmptyStateCard
 import com.zovial.goscrap.ui.components.SectionHeader
 import com.zovial.goscrap.ui.components.StatusPill
 import com.zovial.goscrap.ui.components.UserAvatar
 import kotlinx.coroutines.launch
 
+private enum class BuiltInChatFilter(val key: String, val label: String) {
+    ALL("ALL", "All"),
+    UNREAD("UNREAD", "Unread"),
+    FAVOURITES("FAVOURITES", "Favourites"),
+    GROUPS("GROUPS", "Groups"),
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatInboxScreen(
     conversations: List<ConversationEntity>,
@@ -59,16 +69,43 @@ fun ChatInboxScreen(
     var starredMessages by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
     var convActionTarget by remember { mutableStateOf<ConversationEntity?>(null) }
 
+    var selectedFilterKey by remember { mutableStateOf(BuiltInChatFilter.ALL.key) }
+    var customFilters by remember { mutableStateOf<List<CustomFilterDto>>(emptyList()) }
+    var showCreateFilterDialog by remember { mutableStateOf(false) }
+    var filterToDelete by remember { mutableStateOf<CustomFilterDto?>(null) }
+
+    LaunchedEffect(Unit) {
+        app?.container?.chatRepository?.listCustomFilters()
+            ?.onSuccess { customFilters = it }
+    }
+
     ChatTheme(prefs = prefs) {
         val palette = LocalChatPalette.current
 
-        val filteredAll = remember(conversations, searchQuery) {
+        val filteredAll = remember(conversations, searchQuery, selectedFilterKey, customFilters) {
             val q = searchQuery.trim().lowercase()
-            if (q.isBlank()) conversations
+            val bySearch = if (q.isBlank()) conversations
             else conversations.filter {
                 it.peerName.lowercase().contains(q) ||
                     it.peerGoScrapId.lowercase().contains(q) ||
                     it.lastMessage.lowercase().contains(q)
+            }
+            when (selectedFilterKey) {
+                BuiltInChatFilter.ALL.key -> bySearch
+                BuiltInChatFilter.UNREAD.key -> bySearch.filter { it.unreadCount > 0 }
+                BuiltInChatFilter.FAVOURITES.key -> bySearch.filter { it.isFavourite }
+                BuiltInChatFilter.GROUPS.key -> bySearch.filter {
+                    it.type.equals("GROUP", ignoreCase = true) || it.type.equals("GROUP_CHAT", ignoreCase = true)
+                }
+                else -> {
+                    val custom = customFilters.firstOrNull { it.id == selectedFilterKey }
+                    if (custom != null) {
+                        val allowed = custom.conversationIds.toSet()
+                        bySearch.filter { it.id in allowed }
+                    } else {
+                        bySearch
+                    }
+                }
             }
         }
         val activeList = remember(filteredAll) {
@@ -76,6 +113,99 @@ fun ChatInboxScreen(
         }
         val archivedList = remember(filteredAll) {
             filteredAll.filter { it.isArchived }
+        }
+
+        if (showCreateFilterDialog) {
+            var filterName by remember { mutableStateOf("") }
+            var pickedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+            AlertDialog(
+                onDismissRequest = { showCreateFilterDialog = false },
+                title = { Text("Create Custom Filter") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = filterName,
+                            onValueChange = { filterName = it },
+                            label = { Text("Filter name") },
+                            placeholder = { Text("e.g. Priority Buyers") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text("Include chats:", style = MaterialTheme.typography.labelMedium)
+                        LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
+                            items(conversations.filterNot { it.isArchived }, key = { it.id }) { conv ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            pickedIds = if (conv.id in pickedIds) pickedIds - conv.id else pickedIds + conv.id
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = conv.id in pickedIds,
+                                        onCheckedChange = { checked ->
+                                            pickedIds = if (checked) pickedIds + conv.id else pickedIds - conv.id
+                                        },
+                                    )
+                                    Text(conv.peerName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = filterName.isNotBlank(),
+                        onClick = {
+                            val name = filterName.trim()
+                            val ids = pickedIds.toList()
+                            showCreateFilterDialog = false
+                            scope.launch {
+                                app?.container?.chatRepository?.createCustomFilter(name, ids)
+                                    ?.onSuccess { created ->
+                                        customFilters = customFilters + created
+                                        selectedFilterKey = created.id
+                                        Toast.makeText(context, "Filter \"$name\" created", Toast.LENGTH_SHORT).show()
+                                    }
+                                    ?.onFailure { err ->
+                                        Toast.makeText(context, PbHelpers.parseErrorMessage(err, "Unable to create filter"), Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        },
+                    ) { Text("Create") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreateFilterDialog = false }) { Text("Cancel") }
+                },
+            )
+        }
+
+        filterToDelete?.let { flt ->
+            AlertDialog(
+                onDismissRequest = { filterToDelete = null },
+                title = { Text("Delete Filter?") },
+                text = { Text("Remove custom filter \"${flt.name}\"? Your conversations will not be deleted.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            filterToDelete = null
+                            scope.launch {
+                                app?.container?.chatRepository?.deleteCustomFilter(flt.id)
+                                    ?.onSuccess {
+                                        customFilters = customFilters.filterNot { it.id == flt.id }
+                                        if (selectedFilterKey == flt.id) selectedFilterKey = BuiltInChatFilter.ALL.key
+                                        Toast.makeText(context, "Filter removed", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
+                        },
+                    ) { Text("Delete", color = Color(0xFFDC2626)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { filterToDelete = null }) { Text("Cancel") }
+                },
+            )
         }
 
         if (showSettingsDialog) {
@@ -108,6 +238,29 @@ fun ChatInboxScreen(
                 title = { Text(target.peerName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                convActionTarget = null
+                                scope.launch {
+                                    app?.container?.chatRepository?.toggleConversationFavourite(target.id, !target.isFavourite)
+                                        ?.onSuccess {
+                                            Toast.makeText(
+                                                context,
+                                                if (!target.isFavourite) "Added to Favourites" else "Removed from Favourites",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                if (target.isFavourite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = null,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (target.isFavourite) "Remove Favourite" else "Add to Favourites", modifier = Modifier.weight(1f))
+                        }
                         TextButton(
                             onClick = {
                                 convActionTarget = null
@@ -167,10 +320,13 @@ fun ChatInboxScreen(
             )
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.headerBg),
+        ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 Row(
@@ -212,6 +368,54 @@ fun ChatInboxScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                 )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    items(BuiltInChatFilter.entries) { f ->
+                        FilterChip(
+                            selected = selectedFilterKey == f.key,
+                            onClick = { selectedFilterKey = f.key },
+                            label = { Text(f.label, maxLines = 1) },
+                        )
+                    }
+                    items(customFilters, key = { it.id }) { custom ->
+                        val isSelected = selectedFilterKey == custom.id
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) palette.accent.copy(alpha = 0.18f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (isSelected) palette.accent else palette.divider),
+                            modifier = Modifier.combinedClickable(
+                                onClick = { selectedFilterKey = custom.id },
+                                onLongClick = { filterToDelete = custom },
+                            ),
+                        ) {
+                            Text(
+                                text = custom.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isSelected) palette.accent else palette.headerText,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, palette.divider),
+                            color = Color.Transparent,
+                            modifier = Modifier.clickable { showCreateFilterDialog = true },
+                        ) {
+                            Icon(
+                                Icons.Outlined.Add,
+                                contentDescription = "Add custom filter",
+                                tint = palette.accent,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).size(18.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             if (uiState.isLoading) {
@@ -330,7 +534,21 @@ fun ChatInboxScreen(
                         }
                     }
                 }
+                item {
+                    Spacer(Modifier.height(72.dp))
+                }
             }
+        }
+        FloatingActionButton(
+            onClick = onOpenNewChat,
+            containerColor = palette.accent,
+            contentColor = Color.White,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(18.dp),
+        ) {
+            Icon(Icons.Outlined.AddComment, contentDescription = "New Chat")
+        }
         }
     }
 }
@@ -398,6 +616,14 @@ private fun ConversationRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (conversation.isFavourite) {
+                            Icon(
+                                Icons.Outlined.Favorite,
+                                contentDescription = "Favourite",
+                                tint = Color(0xFFE11D48),
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
                         if (conversation.isMuted) {
                             Icon(
                                 Icons.Outlined.NotificationsOff,

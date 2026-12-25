@@ -30,9 +30,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -103,10 +108,27 @@ fun ChatDetailScreen(
     var showChatSettings by remember { mutableStateOf(false) }
     var showStarredDialog by remember { mutableStateOf(false) }
     var starredMessages by remember { mutableStateOf<List<MessageEntity>>(emptyList()) }
+    var showChatInfoScreen by remember { mutableStateOf(false) }
+    var showAllMediaScreen by remember { mutableStateOf(false) }
+    var showStorageScreen by remember { mutableStateOf(false) }
+    var showCallNoticeFor by remember { mutableStateOf<String?>(null) }
 
     val app = remember { context.applicationContext as? GoScrapApp }
     val prefsStore = remember { ChatPreferencesStore(context) }
     val chatPrefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = ChatPreferences())
+    val convWallpaperUri by remember(conversation?.id) {
+        val cid = conversation?.id.orEmpty()
+        if (cid.isBlank()) kotlinx.coroutines.flow.flowOf(null)
+        else prefsStore.observeConversationWallpaperUri(cid)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val effectiveChatPrefs = remember(chatPrefs, conversation?.wallpaperKey) {
+        val key = conversation?.wallpaperKey
+        if (!key.isNullOrBlank() && !key.equals("DEFAULT", ignoreCase = true)) {
+            chatPrefs.copy(wallpaper = ChatWallpaper.fromRaw(key))
+        } else {
+            chatPrefs
+        }
+    }
     val allConversations by (app?.container?.chatRepository?.observeConversations()
         ?: remember { kotlinx.coroutines.flow.flowOf(emptyList()) })
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -385,7 +407,7 @@ fun ChatDetailScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Outlined.Forward, contentDescription = null)
+                            Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Forward", modifier = Modifier.weight(1f))
                         }
@@ -577,8 +599,63 @@ fun ChatDetailScreen(
         )
     }
 
-    ChatTheme(prefs = chatPrefs) {
+    showCallNoticeFor?.let { callKind ->
+        AlertDialog(
+            onDismissRequest = { showCallNoticeFor = null },
+            title = { Text("$callKind Call") },
+            text = {
+                Text(
+                    "Live $callKind calling requires a dedicated WebRTC signaling & TURN media server, which is not yet configured on the GoScrap production backend. Your per-chat call ringtone and vibration preferences are already saved for when calling infrastructure is enabled.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCallNoticeFor = null }) { Text("OK") }
+            },
+        )
+    }
+
+    ChatTheme(prefs = effectiveChatPrefs) {
     val chatPalette = LocalChatPalette.current
+    if (showChatInfoScreen && conversation != null) {
+        ChatInfoAndSettingsDialogScreen(
+            conversation = conversation,
+            repository = app?.container?.chatRepository,
+            prefsStore = prefsStore,
+            palette = chatPalette,
+            onOpenAllMedia = { showAllMediaScreen = true },
+            onOpenStorageManager = { showStorageScreen = true },
+            onOpenSearch = { showSearchBar = true },
+            onToggleBlock = { onToggleBlock(conversation.peerId, conversation.isBlocked) },
+            onReport = { showReportDialog = true },
+            onDismiss = { showChatInfoScreen = false },
+        )
+    }
+    if (showAllMediaScreen && conversation != null) {
+        AllMediaDialogScreen(
+            conversationId = conversation.id,
+            conversationName = conversation.peerName,
+            repository = app?.container?.chatRepository,
+            palette = chatPalette,
+            onJumpToMessage = { targetServerId ->
+                val idx = messages.indexOfFirst { it.serverId == targetServerId }
+                if (idx >= 0) {
+                    scope.launch { listState.animateScrollToItem(idx) }
+                } else {
+                    Toast.makeText(context, "Load earlier messages to view that item.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showAllMediaScreen = false },
+        )
+    }
+    if (showStorageScreen && conversation != null) {
+        ChatStorageManagerDialogScreen(
+            conversation = conversation,
+            myUserId = myUserId,
+            repository = app?.container?.chatRepository,
+            palette = chatPalette,
+            onDismiss = { showStorageScreen = false },
+        )
+    }
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -595,6 +672,7 @@ fun ChatDetailScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.clickable { showChatInfoScreen = true },
                         ) {
                             UserAvatar(
                                 name = conversation.peerName,
@@ -639,11 +717,41 @@ fun ChatDetailScreen(
                 },
                 actions = {
                     if (conversation != null) {
+                        IconButton(onClick = { showCallNoticeFor = "Voice" }) {
+                            Icon(Icons.Outlined.Call, contentDescription = "Voice call")
+                        }
+                        IconButton(onClick = { showCallNoticeFor = "Video" }) {
+                            Icon(Icons.Outlined.Videocam, contentDescription = "Video call")
+                        }
                         Box {
                             IconButton(onClick = { showMenu = true }) {
                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Options")
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Chat Info & Settings") },
+                                    leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showChatInfoScreen = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("All Media, Docs & Links") },
+                                    leadingIcon = { Icon(Icons.Outlined.PermMedia, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showAllMediaScreen = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Manage Storage") },
+                                    leadingIcon = { Icon(Icons.Outlined.Storage, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showStorageScreen = true
+                                    },
+                                )
                                 if (conversation.peerId.isNotBlank()) {
                                     DropdownMenuItem(
                                         text = { Text("View Public Profile") },
@@ -993,11 +1101,31 @@ fun ChatDetailScreen(
                 if (q.isBlank()) messages
                 else messages.filter { !it.isDeleted && it.body.lowercase().contains(q) }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(chatPalette.background),
+            ) {
+                if (!convWallpaperUri.isNullOrBlank()) {
+                    AsyncImage(
+                        model = convWallpaperUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (chatPalette.isDark) Color.Black.copy(alpha = 0.45f)
+                                else Color.White.copy(alpha = 0.18f),
+                            ),
+                    )
+                }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(chatPalette.background)
                     .padding(horizontal = 12.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1021,42 +1149,82 @@ fun ChatDetailScreen(
                         )
                     }
                 } else {
-                    items(displayedMessages, key = { it.clientMsgId }) { message ->
-                        MessageBubble(
-                            message = message,
-                            isMine = message.senderId == myUserId,
-                            palette = chatPalette,
-                            onReply = { if (!message.isDeleted) replyTarget = message },
-                            onLongPress = { messageActionTarget = message },
-                            onReact = { emoji ->
-                                message.serverId?.let { sid ->
-                                    scope.launch { app?.container?.chatRepository?.toggleReaction(sid, emoji) }
-                                }
-                            },
-                            onOpenImage = { viewingImage = message },
-                            onOpenVideo = { viewingVideo = message },
-                            onDownloadFile = {
-                                if (message.attachmentUrl.startsWith("http")) {
-                                    MediaShareHelper.enqueueSystemDownload(
-                                        context = context,
-                                        url = message.attachmentUrl,
-                                        fileName = message.attachmentFileName.ifBlank { "attachment" },
-                                        mimeType = message.attachmentMimeType,
-                                    ).onSuccess {
-                                        Toast.makeText(context, "Downloading attachment...", Toast.LENGTH_SHORT).show()
-                                    }.onFailure {
-                                        Toast.makeText(context, it.message ?: "Unable to download.", Toast.LENGTH_SHORT).show()
+                    items(
+                        count = displayedMessages.size,
+                        key = { idx -> displayedMessages[idx].clientMsgId },
+                    ) { idx ->
+                        val message = displayedMessages[idx]
+                        val currDay = messageDayBucket(message.createdIso)
+                        val prevDay = if (idx > 0) messageDayBucket(displayedMessages[idx - 1].createdIso) else null
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (currDay != null && currDay != prevDay) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = chatPalette.headerBg.copy(alpha = 0.9f),
+                                        border = BorderStroke(1.dp, chatPalette.divider),
+                                    ) {
+                                        Text(
+                                            text = currDay,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = chatPalette.incomingMeta,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
                                     }
                                 }
-                            },
-                            onRetry = { onRetry(message.clientMsgId) },
-                        )
+                            }
+                            MessageBubble(
+                                message = message,
+                                isMine = message.senderId == myUserId,
+                                palette = chatPalette,
+                                onReply = { if (!message.isDeleted) replyTarget = message },
+                                onLongPress = { messageActionTarget = message },
+                                onReact = { emoji ->
+                                    message.serverId?.let { sid ->
+                                        scope.launch { app?.container?.chatRepository?.toggleReaction(sid, emoji) }
+                                    }
+                                },
+                                onOpenImage = { viewingImage = message },
+                                onOpenVideo = { viewingVideo = message },
+                                onDownloadFile = {
+                                    if (message.attachmentUrl.startsWith("http")) {
+                                        MediaShareHelper.enqueueSystemDownload(
+                                            context = context,
+                                            url = message.attachmentUrl,
+                                            fileName = message.attachmentFileName.ifBlank { "attachment" },
+                                            mimeType = message.attachmentMimeType,
+                                        ).onSuccess {
+                                            Toast.makeText(context, "Downloading attachment...", Toast.LENGTH_SHORT).show()
+                                        }.onFailure {
+                                            Toast.makeText(context, it.message ?: "Unable to download.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onRetry = { onRetry(message.clientMsgId) },
+                            )
+                        }
                     }
                 }
+            }
             }
         }
     }
     }
+}
+
+private fun messageDayBucket(iso: String): String? {
+    return runCatching {
+        val date = Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate()
+        val today = LocalDate.now()
+        when (date) {
+            today -> "Today"
+            today.minusDays(1) -> "Yesterday"
+            else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+        }
+    }.getOrNull()
 }
 
 private val reactionJson = Json { ignoreUnknownKeys = true }

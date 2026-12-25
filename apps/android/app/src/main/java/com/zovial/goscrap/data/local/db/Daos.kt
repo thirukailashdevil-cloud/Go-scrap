@@ -80,6 +80,31 @@ interface ConversationDao {
     @Query("UPDATE conversations SET isArchived = :isArchived WHERE id = :id")
     suspend fun updateArchive(id: String, isArchived: Boolean)
 
+    @Query("UPDATE conversations SET isFavourite = :isFavourite WHERE id = :id")
+    suspend fun updateFavourite(id: String, isFavourite: Boolean)
+
+    @Query(
+        """
+        UPDATE conversations
+        SET mediaVisibility = :mediaVisibility,
+            wallpaperKey = :wallpaperKey,
+            messageTone = :messageTone,
+            messageVibrate = :messageVibrate,
+            callTone = :callTone,
+            callVibrate = :callVibrate
+        WHERE id = :id
+        """,
+    )
+    suspend fun updatePreferences(
+        id: String,
+        mediaVisibility: String,
+        wallpaperKey: String,
+        messageTone: String?,
+        messageVibrate: Boolean,
+        callTone: String?,
+        callVibrate: Boolean,
+    )
+
     @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
     suspend fun markReadLocally(id: String)
 

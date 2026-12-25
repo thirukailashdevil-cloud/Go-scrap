@@ -527,6 +527,13 @@ model ChatParticipant {
   isPinned        Boolean   @default(false) @map("is_pinned")
   pinnedAt        DateTime? @map("pinned_at")
   isArchived      Boolean   @default(false) @map("is_archived")
+  isFavourite     Boolean   @default(false) @map("is_favourite")
+  mediaVisibility String    @default("DEFAULT") @map("media_visibility")
+  wallpaperKey    String    @default("DEFAULT") @map("wallpaper_key")
+  messageTone     String?   @map("message_tone")
+  messageVibrate  Boolean   @default(true) @map("message_vibrate")
+  callTone        String?   @map("call_tone")
+  callVibrate     Boolean   @default(true) @map("call_vibrate")
 
   conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -535,7 +542,19 @@ model ChatParticipant {
   @@index([userId])
   @@index([userId, isMuted])
   @@index([userId, isArchived])
+  @@index([userId, isFavourite])
   @@map("chat_participants")
+}
+
+model ChatCustomFilter {
+  id                  String   @id @default(uuid()) @db.Uuid
+  userId              String   @map("user_id") @db.Uuid
+  name                String
+  conversationIdsJson Json     @map("conversation_ids_json")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("chat_custom_filters")
 }
 
 model ChatMessage {

@@ -21,8 +21,10 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   ArchiveConversationDto,
   CreateConversationDto,
+  CreateCustomFilterDto,
   CreateDirectConversationDto,
   EditMessageDto,
+  FavouriteConversationDto,
   ForwardMessageDto,
   MuteConversationDto,
   PinConversationDto,
@@ -30,6 +32,7 @@ import {
   SendMessageDto,
   ToggleReactionDto,
   UnregisterDeviceTokenDto,
+  UpdateConversationPreferencesDto,
 } from './chat.dto';
 import { ChatService } from './chat.service';
 
@@ -155,6 +158,63 @@ export class ChatController {
     @Body() dto: ArchiveConversationDto,
   ) {
     return this.chatService.updateConversationArchive(user.id, id, dto.isArchived);
+  }
+
+  @Patch('conversations/:id/favourite')
+  updateFavourite(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: FavouriteConversationDto,
+  ) {
+    return this.chatService.updateConversationFavourite(user.id, id, dto.isFavourite);
+  }
+
+  @Patch('conversations/:id/preferences')
+  updatePreferences(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateConversationPreferencesDto,
+  ) {
+    return this.chatService.updateConversationPreferences(user.id, id, dto);
+  }
+
+  @Get('conversations/:id/media')
+  getMedia(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('category') category?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.chatService.getConversationMedia(user.id, id, category, q);
+  }
+
+  @Get('conversations/:id/storage')
+  getStorage(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.chatService.getConversationStorage(user.id, id);
+  }
+
+  @Get('filters')
+  listFilters(@CurrentUser() user: AuthUser) {
+    return this.chatService.listCustomFilters(user.id);
+  }
+
+  @Post('filters')
+  createFilter(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateCustomFilterDto,
+  ) {
+    return this.chatService.createCustomFilter(user.id, dto.name, dto.conversationIds ?? []);
+  }
+
+  @Delete('filters/:filterId')
+  deleteFilter(
+    @CurrentUser() user: AuthUser,
+    @Param('filterId', ParseUUIDPipe) filterId: string,
+  ) {
+    return this.chatService.deleteCustomFilter(user.id, filterId);
   }
 
   @Get('conversations/:id/messages/search')

@@ -77,6 +77,18 @@ class ChatPreferencesStore(private val context: Context) {
     suspend fun setEnterToSend(enabled: Boolean) {
         context.chatPrefsDataStore.edit { it[Keys.ENTER_TO_SEND] = enabled }
     }
+
+    fun observeConversationWallpaperUri(conversationId: String): Flow<String?> {
+        val key = stringPreferencesKey("conv_wallpaper_uri_$conversationId")
+        return context.chatPrefsDataStore.data.map { prefs -> prefs[key]?.takeIf { it.isNotBlank() } }
+    }
+
+    suspend fun setConversationWallpaperUri(conversationId: String, uri: String?) {
+        val key = stringPreferencesKey("conv_wallpaper_uri_$conversationId")
+        context.chatPrefsDataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) prefs.remove(key) else prefs[key] = uri
+        }
+    }
 }
 
 @Immutable

@@ -641,6 +641,13 @@ data class ChatConversationDto(
     val mutedUntil: String? = null,
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
+    val isFavourite: Boolean = false,
+    val mediaVisibility: String = "DEFAULT",
+    val wallpaperKey: String = "DEFAULT",
+    val messageTone: String? = null,
+    val messageVibrate: Boolean = true,
+    val callTone: String? = null,
+    val callVibrate: Boolean = true,
     val pickup: PickupDto? = null,
 )
 
@@ -649,6 +656,75 @@ data class PinConversationRequestDto(val isPinned: Boolean)
 
 @Serializable
 data class ArchiveConversationRequestDto(val isArchived: Boolean)
+
+@Serializable
+data class FavouriteConversationRequestDto(val isFavourite: Boolean)
+
+@Serializable
+data class UpdateConversationPreferencesRequestDto(
+    val mediaVisibility: String? = null,
+    val wallpaperKey: String? = null,
+    val messageTone: String? = null,
+    val messageVibrate: Boolean? = null,
+    val callTone: String? = null,
+    val callVibrate: Boolean? = null,
+)
+
+@Serializable
+data class UpdateConversationPreferencesResponseDto(
+    val ok: Boolean = true,
+    val conversationId: String = "",
+    val isFavourite: Boolean = false,
+    val mediaVisibility: String = "DEFAULT",
+    val wallpaperKey: String = "DEFAULT",
+    val messageTone: String? = null,
+    val messageVibrate: Boolean = true,
+    val callTone: String? = null,
+    val callVibrate: Boolean = true,
+)
+
+@Serializable
+data class MediaItemDto(
+    val id: String = "",
+    val messageId: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0,
+    val url: String = "",
+    val domain: String = "",
+    val title: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val createdAt: String = "",
+)
+
+@Serializable
+data class ConversationMediaResponseDto(
+    val category: String = "PHOTOS",
+    val items: List<MediaItemDto> = emptyList(),
+)
+
+@Serializable
+data class ConversationStorageResponseDto(
+    val conversationId: String = "",
+    val totalBytes: Long = 0,
+    val itemCount: Int = 0,
+    val items: List<MediaItemDto> = emptyList(),
+)
+
+@Serializable
+data class CustomFilterDto(
+    val id: String = "",
+    val name: String = "",
+    val conversationIds: List<String> = emptyList(),
+    val createdAt: String = "",
+)
+
+@Serializable
+data class CreateCustomFilterRequestDto(
+    val name: String,
+    val conversationIds: List<String> = emptyList(),
+)
 
 @Serializable
 data class EditMessageRequestDto(val body: String)

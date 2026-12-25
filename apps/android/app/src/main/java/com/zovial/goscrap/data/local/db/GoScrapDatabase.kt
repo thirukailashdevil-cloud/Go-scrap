@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MessageEntity::class,
         NotificationEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class GoScrapDatabase : RoomDatabase() {
@@ -54,9 +54,21 @@ abstract class GoScrapDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN isFavourite INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN mediaVisibility TEXT NOT NULL DEFAULT 'DEFAULT'")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN wallpaperKey TEXT NOT NULL DEFAULT 'DEFAULT'")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN messageTone TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN messageVibrate INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN callTone TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN callVibrate INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun build(context: Context): GoScrapDatabase =
             Room.databaseBuilder(context, GoScrapDatabase::class.java, "goscrap_cache.db")
-                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                 .build()
     }

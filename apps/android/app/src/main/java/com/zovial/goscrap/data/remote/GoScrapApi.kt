@@ -246,6 +246,41 @@ interface GoScrapApi {
         @Body body: ArchiveConversationRequestDto,
     ): OkResponseDto
 
+    @PATCH("chat/conversations/{id}/favourite")
+    suspend fun updateConversationFavourite(
+        @Path("id") conversationId: String,
+        @Body body: FavouriteConversationRequestDto,
+    ): OkResponseDto
+
+    @PATCH("chat/conversations/{id}/preferences")
+    suspend fun updateConversationPreferences(
+        @Path("id") conversationId: String,
+        @Body body: UpdateConversationPreferencesRequestDto,
+    ): UpdateConversationPreferencesResponseDto
+
+    @GET("chat/conversations/{id}/media")
+    suspend fun getConversationMedia(
+        @Path("id") conversationId: String,
+        @Query("category") category: String,
+        @Query("q") query: String? = null,
+    ): ConversationMediaResponseDto
+
+    @GET("chat/conversations/{id}/storage")
+    suspend fun getConversationStorage(
+        @Path("id") conversationId: String,
+    ): ConversationStorageResponseDto
+
+    @GET("chat/filters")
+    suspend fun listCustomFilters(): List<CustomFilterDto>
+
+    @POST("chat/filters")
+    suspend fun createCustomFilter(
+        @Body body: CreateCustomFilterRequestDto,
+    ): CustomFilterDto
+
+    @DELETE("chat/filters/{filterId}")
+    suspend fun deleteCustomFilter(@Path("filterId") filterId: String): OkResponseDto
+
     @GET("chat/conversations/{id}/messages/search")
     suspend fun searchConversationMessages(
         @Path("id") conversationId: String,

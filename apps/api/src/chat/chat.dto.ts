@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ChatConversationType, ChatMessageType } from '@prisma/client';
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -115,6 +116,57 @@ export class ForwardMessageDto {
   @ApiProperty()
   @IsUUID()
   targetConversationId: string;
+}
+
+export class FavouriteConversationDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isFavourite: boolean;
+}
+
+export class UpdateConversationPreferencesDto {
+  @ApiPropertyOptional({ enum: ['DEFAULT', 'YES', 'NO'] })
+  @IsOptional()
+  @IsEnum(['DEFAULT', 'YES', 'NO'])
+  mediaVisibility?: 'DEFAULT' | 'YES' | 'NO';
+
+  @ApiPropertyOptional({ example: 'MINT' })
+  @IsOptional()
+  @IsString()
+  wallpaperKey?: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  messageTone?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  messageVibrate?: boolean;
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  @IsString()
+  callTone?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  callVibrate?: boolean;
+}
+
+export class CreateCustomFilterDto {
+  @ApiProperty({ example: 'Priority Clients' })
+  @IsString()
+  @MinLength(1)
+  name: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  conversationIds?: string[];
 }
 
 export class RegisterDeviceTokenDto {

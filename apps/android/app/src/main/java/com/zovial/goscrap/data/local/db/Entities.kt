@@ -52,6 +52,13 @@ data class ConversationEntity(
     val mutedUntil: String? = null,
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
+    val isFavourite: Boolean = false,
+    val mediaVisibility: String = "DEFAULT",
+    val wallpaperKey: String = "DEFAULT",
+    val messageTone: String? = null,
+    val messageVibrate: Boolean = true,
+    val callTone: String? = null,
+    val callVibrate: Boolean = true,
 )
 
 @Entity(
