@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ChatConversationType, ChatMessageType } from '@prisma/client';
 import {
+  IsBoolean,
+  IsDateString,
   IsEnum,
   IsOptional,
   IsString,
@@ -69,6 +71,20 @@ export class SendMessageDto {
   messageType?: ChatMessageType;
 }
 
+export class MuteConversationDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  isMuted: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Optional ISO-8601 expiry time for temporary mute; null means indefinite while isMuted=true.',
+    nullable: true,
+  })
+  @IsOptional()
+  @IsDateString()
+  mutedUntil?: string | null;
+}
+
 export class RegisterDeviceTokenDto {
   @ApiProperty()
   @IsString()
@@ -89,6 +105,16 @@ export class RegisterDeviceTokenDto {
   @IsOptional()
   @IsString()
   platform?: string;
+
+  @ApiPropertyOptional({ example: '1.0.4' })
+  @IsOptional()
+  @IsString()
+  appVersion?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  supportsDataNotifications?: boolean;
 }
 
 export class UnregisterDeviceTokenDto {

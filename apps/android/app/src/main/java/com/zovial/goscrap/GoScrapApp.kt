@@ -1,8 +1,8 @@
-﻿package com.zovial.goscrap
+package com.zovial.goscrap
 
 import android.app.Application
 import com.zovial.goscrap.core.di.AppContainer
-import com.zovial.goscrap.notifications.GoScrapFirebaseMessagingService
+import com.zovial.goscrap.notifications.NotificationChannels
 
 class GoScrapApp : Application() {
     lateinit var container: AppContainer
@@ -11,6 +11,6 @@ class GoScrapApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        GoScrapFirebaseMessagingService.ensureChannel(this)
+        NotificationChannels.ensureAll(this)
     }
 }

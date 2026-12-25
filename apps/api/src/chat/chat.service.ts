@@ -18,6 +18,7 @@ import { normalizeGoScrapId } from '../users/users.service';
 import {
   CreateConversationDto,
   CreateDirectConversationDto,
+  MuteConversationDto,
   SendMessageDto,
 } from './chat.dto';
 
@@ -53,6 +54,18 @@ function maskParticipantUser(u: {
     isOnline: u.showOnlineStatus ? u.isOnline : false,
     lastSeenAt: u.showLastSeen ? u.lastSeenAt : null,
   };
+}
+
+function isEffectivelyMuted(
+  participant:
+    | { isMuted?: boolean | null; mutedUntil?: Date | null }
+    | null
+    | undefined,
+  now = new Date(),
+): boolean {
+  if (!participant?.isMuted) return false;
+  if (!participant.mutedUntil) return true;
+  return participant.mutedUntil.getTime() > now.getTime();
 }
 
 @Injectable()
@@ -131,15 +144,134 @@ export class ChatService {
       ...p,
       user: p.user ? maskParticipantUser(p.user) : null,
     }));
+    const selfParticipant = (conv.participants ?? []).find(
+      (p: any) => p.userId === viewerId,
+    );
     const lastMessage = conv.messages?.[0] ?? conv.lastMessage ?? null;
+    const isMuted = isEffectivelyMuted(selfParticipant);
     return {
       ...conv,
       participants,
       lastMessage,
       messages: undefined,
       unreadCount: conv.unreadCount ?? 0,
+      isMuted,
+      mutedUntil: selfParticipant?.mutedUntil ?? null,
+      lastDismissedAt: selfParticipant?.lastDismissedAt ?? null,
       viewerId,
     };
+  }
+
+  private async computeUnreadSummaryForUser(userId: string) {
+    const memberships = await this.prisma.chatParticipant.findMany({
+      where: { userId },
+      include: {
+        conversation: {
+          include: {
+            participants: {
+              include: { user: { select: PUBLIC_CHAT_USER_SELECT } },
+            },
+            messages: {
+              where: { deletedAt: null },
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              include: {
+                sender: {
+                  select: {
+                    id: true,
+                    fullName: true,
+                    avatarUrl: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const now = new Date();
+    let totalUnreadMessages = 0;
+    const unreadConversations: Array<{
+      conversationId: string;
+      type: ChatConversationType;
+      title: string;
+      isGroup: boolean;
+      unreadCount: number;
+      isMuted: boolean;
+      mutedUntil: string | null;
+      lastMessageBody: string;
+      lastMessageType: ChatMessageType | null;
+      lastMessageAt: string | null;
+      lastSenderId: string | null;
+      lastSenderName: string | null;
+      lastSenderAvatarUrl: string | null;
+      conversationAvatarUrl: string | null;
+    }> = [];
+
+    for (const m of memberships) {
+      const unreadCount = await this.prisma.chatMessage.count({
+        where: {
+          conversationId: m.conversationId,
+          deletedAt: null,
+          senderId: { not: userId },
+          ...(m.lastReadAt ? { createdAt: { gt: m.lastReadAt } } : {}),
+        },
+      });
+      if (unreadCount <= 0) continue;
+
+      totalUnreadMessages += unreadCount;
+      const conv = m.conversation;
+      const peer = conv.participants.find((p) => p.userId !== userId)?.user;
+      const isGroup = conv.participants.length > 2;
+      const title =
+        conv.title && peer && conv.type !== ChatConversationType.DIRECT
+          ? `${conv.title} · ${peer.fullName}`
+          : peer?.fullName || conv.title || 'GoScrap Support';
+      const lastMsg = conv.messages[0] ?? null;
+
+      unreadConversations.push({
+        conversationId: conv.id,
+        type: conv.type,
+        title,
+        isGroup,
+        unreadCount,
+        isMuted: isEffectivelyMuted(m, now),
+        mutedUntil: m.mutedUntil ? m.mutedUntil.toISOString() : null,
+        lastMessageBody:
+          lastMsg?.messageType === ChatMessageType.IMAGE
+            ? 'Sent a photo'
+            : lastMsg?.messageType === ChatMessageType.FILE
+              ? 'Sent an attachment'
+              : (lastMsg?.body ?? ''),
+        lastMessageType: lastMsg?.messageType ?? null,
+        lastMessageAt: lastMsg?.createdAt
+          ? lastMsg.createdAt.toISOString()
+          : conv.lastMessageAt
+            ? conv.lastMessageAt.toISOString()
+            : null,
+        lastSenderId: lastMsg?.senderId ?? null,
+        lastSenderName: lastMsg?.sender?.fullName ?? null,
+        lastSenderAvatarUrl: lastMsg?.sender?.avatarUrl ?? null,
+        conversationAvatarUrl: peer?.avatarUrl ?? null,
+      });
+    }
+
+    unreadConversations.sort((a, b) => {
+      const ta = a.lastMessageAt ? Date.parse(a.lastMessageAt) : 0;
+      const tb = b.lastMessageAt ? Date.parse(b.lastMessageAt) : 0;
+      return tb - ta;
+    });
+
+    return {
+      totalUnreadMessages,
+      unreadConversationsCount: unreadConversations.length,
+      conversations: unreadConversations,
+    };
+  }
+
+  getUnreadSummary(userId: string) {
+    return this.computeUnreadSummaryForUser(userId);
   }
 
   async getOrCreatePickupConversation(
@@ -551,7 +683,15 @@ export class ChatService {
       where: { id: conversationId },
       include: {
         participants: {
-          include: { user: { select: { id: true, isOnline: true } } },
+          include: {
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                isOnline: true,
+              },
+            },
+          },
         },
       },
     });
@@ -690,20 +830,67 @@ export class ChatService {
     }
 
     const others = conv.participants.filter((p) => p.userId !== userId);
+    const isGroup = conv.participants.length > 2;
+    const previewBody =
+      created.messageType === ChatMessageType.IMAGE
+        ? 'Sent a photo'
+        : created.messageType === ChatMessageType.FILE
+          ? 'Sent an attachment'
+          : created.body.slice(0, 160);
+    const now = new Date();
+
     for (const p of others) {
+      const muted = isEffectivelyMuted(p, now);
+      let conversationUnreadCount = 1;
+      let totalUnreadMessages = 1;
+      let unreadConversationsCount = 1;
+
+      if (!muted) {
+        conversationUnreadCount = await this.prisma.chatMessage.count({
+          where: {
+            conversationId,
+            deletedAt: null,
+            senderId: { not: p.userId },
+            ...(p.lastReadAt ? { createdAt: { gt: p.lastReadAt } } : {}),
+          },
+        });
+        const summary = await this.computeUnreadSummaryForUser(p.userId);
+        totalUnreadMessages = summary.totalUnreadMessages;
+        unreadConversationsCount = summary.unreadConversationsCount;
+      }
+
+      const conversationTitle =
+        conv.title && conv.type !== ChatConversationType.DIRECT
+          ? isGroup
+            ? conv.title
+            : `${conv.title} · ${created.sender.fullName}`
+          : created.sender.fullName;
+
       await this.notifications.notifyUser({
         userId: p.userId,
         type: NotificationType.CHAT_MESSAGE,
         title: `${created.sender.fullName}`,
-        body:
-          created.messageType === ChatMessageType.IMAGE
-            ? 'Sent a photo'
-            : created.body.slice(0, 120),
+        body: previewBody,
+        skipPush: muted,
         data: {
           conversationId,
+          conversationType: conv.type,
+          conversationTitle,
           messageId: created.id,
+          clientMsgId: created.clientMsgId ?? '',
           senderId: userId,
+          senderName: created.sender.fullName,
+          senderAvatarUrl: created.sender.avatarUrl ?? '',
           senderGoScrapId: created.sender.goScrapId ?? '',
+          messageBody: previewBody,
+          messageType: created.messageType,
+          createdAt: created.createdAt.toISOString(),
+          isGroup: isGroup ? 'true' : 'false',
+          channelId: isGroup ? 'group_messages' : 'direct_messages',
+          conversationUnreadCount: String(Math.max(1, conversationUnreadCount)),
+          totalUnreadMessages: String(Math.max(1, totalUnreadMessages)),
+          unreadConversationsCount: String(Math.max(1, unreadConversationsCount)),
+          isMuted: muted ? 'true' : 'false',
         },
       });
     }
@@ -770,12 +957,86 @@ export class ChatService {
       });
     }
 
-    this.broadcastRoom(conversationId, 'message_read', {
+    const summary = await this.computeUnreadSummaryForUser(userId);
+    const readPayload = {
       conversationId,
       userId,
       readAt: now.toISOString(),
+      totalUnreadMessages: summary.totalUnreadMessages,
+      unreadConversationsCount: summary.unreadConversationsCount,
+    };
+
+    this.broadcastRoom(conversationId, 'message_read', readPayload);
+    this.broadcastUser(userId, 'conversation_read', readPayload);
+
+    await this.notifications.sendSilentDataSync(userId, {
+      type: 'CONVERSATION_READ',
+      conversationId,
+      readAt: now.toISOString(),
+      totalUnreadMessages: String(summary.totalUnreadMessages),
+      unreadConversationsCount: String(summary.unreadConversationsCount),
     });
 
-    return { ok: true, readCount: unreadMessages.length };
+    return {
+      ok: true,
+      readCount: unreadMessages.length,
+      totalUnreadMessages: summary.totalUnreadMessages,
+      unreadConversationsCount: summary.unreadConversationsCount,
+    };
+  }
+
+  async updateConversationMute(
+    userId: string,
+    conversationId: string,
+    dto: MuteConversationDto,
+  ) {
+    await this.ensureParticipant(conversationId, userId);
+
+    const parsedUntil = dto.isMuted && dto.mutedUntil
+      ? new Date(dto.mutedUntil)
+      : null;
+    if (parsedUntil && Number.isNaN(parsedUntil.getTime())) {
+      throw new BadRequestException('mutedUntil must be a valid ISO-8601 timestamp');
+    }
+
+    const updated = await this.prisma.chatParticipant.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: {
+        isMuted: dto.isMuted,
+        mutedUntil: dto.isMuted ? parsedUntil : null,
+      },
+      select: {
+        conversationId: true,
+        isMuted: true,
+        mutedUntil: true,
+      },
+    });
+
+    const effectivelyMuted = isEffectivelyMuted(updated);
+    const syncPayload = {
+      conversationId,
+      isMuted: effectivelyMuted,
+      mutedUntil: updated.mutedUntil ? updated.mutedUntil.toISOString() : null,
+    };
+
+    this.broadcastUser(userId, 'conversation_mute_updated', syncPayload);
+    await this.notifications.sendSilentDataSync(userId, {
+      type: 'CONVERSATION_MUTED',
+      conversationId,
+      isMuted: effectivelyMuted ? 'true' : 'false',
+      mutedUntil: syncPayload.mutedUntil ?? '',
+    });
+
+    return { ok: true, ...syncPayload };
+  }
+
+  async recordNotificationDismissed(userId: string, conversationId: string) {
+    await this.ensureParticipant(conversationId, userId);
+    const now = new Date();
+    await this.prisma.chatParticipant.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: { lastDismissedAt: now },
+    });
+    return { ok: true, conversationId, dismissedAt: now.toISOString() };
   }
 }

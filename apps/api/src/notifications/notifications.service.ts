@@ -84,6 +84,7 @@ export class NotificationsService implements OnModuleInit {
     title: string;
     body: string;
     data?: Record<string, string>;
+    skipPush?: boolean;
   }) {
     const notification = await this.prisma.notification.create({
       data: {
@@ -95,7 +96,7 @@ export class NotificationsService implements OnModuleInit {
       },
     });
 
-    if (!this.firebaseApp) {
+    if (!this.firebaseApp || params.skipPush) {
       return notification;
     }
 
@@ -111,7 +112,8 @@ export class NotificationsService implements OnModuleInit {
       return notification;
     }
 
-    const tokens = new Set<string>();
+    const dataOnlyTokens = new Set<string>();
+    const legacyTokens = new Set<string>();
     if ((this.prisma as any).userDevice?.findMany) {
       const devices = await this.prisma.userDevice.findMany({
         where: {
@@ -119,58 +121,120 @@ export class NotificationsService implements OnModuleInit {
           isActive: true,
           fcmToken: { not: null },
         },
-        select: { fcmToken: true },
+        select: {
+          fcmToken: true,
+          supportsDataNotifications: true,
+        },
       });
       for (const dev of devices) {
         const t = dev.fcmToken?.trim();
-        if (t) tokens.add(t);
-      }
-    }
-    const legacyToken = target.fcmToken?.trim();
-    if (legacyToken) {
-      tokens.add(legacyToken);
-    }
-
-    for (const token of tokens) {
-      try {
-        await this.firebaseApp.messaging().send({
-          token,
-          notification: {
-            title: params.title,
-            body: params.body,
-          },
-          data: {
-            ...(params.data ?? {}),
-            type: params.type,
-            title: params.title,
-            body: params.body,
-          },
-          android: {
-            priority: 'high',
-            notification: {
-              channelId: 'goscrap_updates',
-            },
-          },
-        });
-      } catch (err: any) {
-        const code = err?.code || err?.errorInfo?.code || 'unknown';
-        const msg = String(err?.message ?? 'error');
-        this.logger.warn(
-          `FCM send failed for user ${params.userId} (code=${code}): ${msg}`,
-        );
-        const isMalformedToken =
-          code === 'messaging/invalid-argument' &&
-          msg.toLowerCase().includes('registration token');
-        if (INVALID_TOKEN_CODES.has(code) || isMalformedToken) {
-          await this.clearInvalidToken(params.userId, token);
-          this.logger.log(
-            `Cleared invalid FCM token for user ${params.userId} (${code})`,
-          );
+        if (!t) continue;
+        if (dev.supportsDataNotifications) {
+          dataOnlyTokens.add(t);
+        } else {
+          legacyTokens.add(t);
         }
       }
     }
+    const legacyToken = target.fcmToken?.trim();
+    if (legacyToken && !dataOnlyTokens.has(legacyToken)) {
+      legacyTokens.add(legacyToken);
+    }
+
+    const dataPayload: Record<string, string> = {
+      ...(params.data ?? {}),
+      notificationId: notification.id,
+      type: params.type,
+      title: params.title,
+      body: params.body,
+    };
+
+    for (const token of dataOnlyTokens) {
+      await this.sendFcmSafe(params.userId, token, {
+        token,
+        data: dataPayload,
+        android: {
+          priority: 'high',
+          ttl: 24 * 60 * 60 * 1000,
+        },
+      });
+    }
+
+    for (const token of legacyTokens) {
+      await this.sendFcmSafe(params.userId, token, {
+        token,
+        notification: {
+          title: params.title,
+          body: params.body,
+        },
+        data: dataPayload,
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'goscrap_updates',
+          },
+        },
+      });
+    }
 
     return notification;
+  }
+
+  /**
+   * Sends a silent data-only FCM sync signal (e.g. read or mute sync) strictly
+   * to modern devices that handle data-only FCM payloads.
+   */
+  async sendSilentDataSync(userId: string, data: Record<string, string>) {
+    if (!this.firebaseApp) return;
+    if (!(this.prisma as any).userDevice?.findMany) return;
+
+    const devices = await this.prisma.userDevice.findMany({
+      where: {
+        userId,
+        isActive: true,
+        supportsDataNotifications: true,
+        fcmToken: { not: null },
+      },
+      select: { fcmToken: true },
+    });
+
+    const uniqueTokens = new Set<string>();
+    for (const dev of devices) {
+      const t = dev.fcmToken?.trim();
+      if (t) uniqueTokens.add(t);
+    }
+
+    for (const token of uniqueTokens) {
+      await this.sendFcmSafe(userId, token, {
+        token,
+        data,
+        android: {
+          priority: 'normal',
+          ttl: 60 * 60 * 1000,
+        },
+      });
+    }
+  }
+
+  private async sendFcmSafe(userId: string, token: string, payload: any) {
+    try {
+      await this.firebaseApp.messaging().send(payload);
+    } catch (err: any) {
+      const code = err?.code || err?.errorInfo?.code || 'unknown';
+      const msg = String(err?.message ?? 'error');
+      this.logger.warn(
+        `FCM send failed for user ${userId} (code=${code}): ${msg}`,
+      );
+      const isMalformedToken =
+        code === 'messaging/invalid-argument' &&
+        msg.toLowerCase().includes('registration token');
+      if (INVALID_TOKEN_CODES.has(code) || isMalformedToken) {
+        await this.clearInvalidToken(userId, token);
+        this.logger.log(
+          `Cleared invalid FCM token for user ${userId} (${code})`,
+        );
+      }
+    }
   }
 
   private async clearInvalidToken(userId: string, token: string) {

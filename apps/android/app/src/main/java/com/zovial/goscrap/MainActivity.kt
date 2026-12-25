@@ -61,14 +61,27 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private var deepLinkConversationId by mutableStateOf<String?>(null)
+    private var deepLinkOpenChatInbox by mutableStateOf(false)
     private var deepLinkAgentRequestId by mutableStateOf<String?>(null)
 
     private fun handleDeepLinkIntent(intent: Intent?) {
+        val dataUri = intent?.data
+        if (dataUri != null && dataUri.scheme == "goscrap" && dataUri.host == "chat") {
+            val convSegment = dataUri.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
+            if (convSegment != null) {
+                deepLinkConversationId = convSegment
+            } else {
+                deepLinkOpenChatInbox = true
+            }
+        }
         intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_CONVERSATION_ID)
             ?.takeIf { it.isNotBlank() }
             ?.let { deepLinkConversationId = it }
         val notifType = intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_NOTIFICATION_TYPE)
             ?: intent?.getStringExtra("type")
+        if (notifType == "CHAT_INBOX" && deepLinkConversationId.isNullOrBlank()) {
+            deepLinkOpenChatInbox = true
+        }
         val reqId = intent?.getStringExtra(GoScrapFirebaseMessagingService.EXTRA_AGENT_REQUEST_ID)
             ?: intent?.getStringExtra("requestId")
         if ((notifType == "AGENT_REGISTRATION_REQUEST" || !reqId.isNullOrBlank()) && !reqId.isNullOrBlank()) {
@@ -202,11 +215,16 @@ class MainActivity : ComponentActivity() {
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route
 
-                LaunchedEffect(deepLinkConversationId, deepLinkAgentRequestId, session.isLoggedIn, session.role, currentRoute) {
+                LaunchedEffect(deepLinkConversationId, deepLinkOpenChatInbox, deepLinkAgentRequestId, session.isLoggedIn, session.role, currentRoute) {
                     val targetConv = deepLinkConversationId
                     if (!targetConv.isNullOrBlank() && session.isLoggedIn && currentRoute != Routes.SPLASH) {
                         deepLinkConversationId = null
                         navController.navigate(Routes.chatDetail(targetConv)) {
+                            launchSingleTop = true
+                        }
+                    } else if (deepLinkOpenChatInbox && session.isLoggedIn && currentRoute != Routes.SPLASH) {
+                        deepLinkOpenChatInbox = false
+                        navController.navigate(Routes.CHAT) {
                             launchSingleTop = true
                         }
                     }
@@ -587,6 +605,9 @@ class MainActivity : ComponentActivity() {
                                 onRetry = { chatViewModel.retryMessage(it) },
                                 onTyping = { conversation?.let { chatViewModel.onTyping(it) } },
                                 onMarkMessageRead = { msg -> chatViewModel.markIncomingMessageRead(msg, session.userId) },
+                                onToggleMute = { convId, currentlyMuted ->
+                                    chatViewModel.toggleMute(convId, currentlyMuted)
+                                },
                                 onToggleBlock = { peerId, currentlyBlocked ->
                                     chatViewModel.toggleBlock(peerId, conversationId, currentlyBlocked)
                                 },

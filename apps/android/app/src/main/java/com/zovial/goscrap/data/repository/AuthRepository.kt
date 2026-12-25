@@ -319,6 +319,8 @@ class AuthRepository(
             fcmToken = token,
             deviceId = deviceId,
             deviceName = deviceName(),
+            appVersion = com.zovial.goscrap.BuildConfig.VERSION_NAME,
+            supportsDataNotifications = true,
         )
         runCatching {
             api.registerNotificationDevice(payload)
@@ -332,6 +334,8 @@ class AuthRepository(
                             fcmToken = token,
                             deviceId = deviceId,
                             deviceName = deviceName(),
+                            appVersion = com.zovial.goscrap.BuildConfig.VERSION_NAME,
+                            supportsDataNotifications = true,
                         ),
                     )
                 }

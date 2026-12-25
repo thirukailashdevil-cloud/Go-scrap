@@ -48,6 +48,8 @@ data class ConversationEntity(
     val isPeerTyping: Boolean,
     val isParticipantA: Boolean,
     val isBlocked: Boolean,
+    val isMuted: Boolean = false,
+    val mutedUntil: String? = null,
 )
 
 @Entity(
@@ -62,6 +64,8 @@ data class MessageEntity(
     val serverId: String?,
     val conversationId: String,
     val senderId: String,
+    val senderName: String = "",
+    val senderAvatarUrl: String = "",
     val body: String,
     val attachmentUrl: String,
     val localAttachmentUri: String?,

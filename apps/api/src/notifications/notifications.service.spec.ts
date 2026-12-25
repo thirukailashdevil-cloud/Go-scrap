@@ -135,7 +135,7 @@ describe('NotificationsService (FCM)', () => {
     });
   });
 
-  it('pushes to all active UserDevice tokens and clears only failing token', async () => {
+  it('pushes to all active UserDevice tokens (data-only for modern, notification+data for legacy) and clears only failing token', async () => {
     const sendMock = jest
       .fn()
       .mockResolvedValueOnce('msg-ok')
@@ -158,8 +158,8 @@ describe('NotificationsService (FCM)', () => {
       },
       userDevice: {
         findMany: jest.fn().mockResolvedValue([
-          { fcmToken: 'valid-token-1' },
-          { fcmToken: 'dead-token-2' },
+          { fcmToken: 'valid-token-1', supportsDataNotifications: true },
+          { fcmToken: 'dead-token-2', supportsDataNotifications: false },
         ]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -177,9 +177,75 @@ describe('NotificationsService (FCM)', () => {
     });
 
     expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(sendMock.mock.calls[0][0].notification).toBeUndefined();
+    expect(sendMock.mock.calls[0][0].data.conversationId).toBe('conv-123');
+    expect(sendMock.mock.calls[1][0].notification).toEqual({
+      title: 'Customer A',
+      body: 'Hi there!',
+    });
     expect(prisma.userDevice.updateMany).toHaveBeenCalledWith({
       where: { userId: 'user-multi', fcmToken: 'dead-token-2' },
       data: { isActive: false, fcmToken: null },
     });
+  });
+
+  it('skips FCM push delivery when skipPush is true (muted conversation) while keeping DB notification', async () => {
+    const sendMock = jest.fn();
+    const prisma: any = {
+      notification: {
+        create: jest.fn().mockResolvedValue({ id: 'notif-muted' }),
+      },
+    };
+    const config: any = { get: jest.fn().mockReturnValue('') };
+    const service = new NotificationsService(prisma, config as ConfigService);
+    (service as any).firebaseApp = { messaging: () => ({ send: sendMock }) };
+
+    await service.notifyUser({
+      userId: 'user-muted',
+      type: NotificationType.CHAT_MESSAGE,
+      title: 'Customer A',
+      body: 'Muted msg',
+      skipPush: true,
+    });
+
+    expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it('sends silent data sync only to devices supporting data-only notifications', async () => {
+    const sendMock = jest.fn().mockResolvedValue('sync-ok');
+    const prisma: any = {
+      userDevice: {
+        findMany: jest.fn().mockResolvedValue([
+          { fcmToken: 'modern-token-1' },
+        ]),
+      },
+    };
+    const config: any = { get: jest.fn().mockReturnValue('') };
+    const service = new NotificationsService(prisma, config as ConfigService);
+    (service as any).firebaseApp = { messaging: () => ({ send: sendMock }) };
+
+    await service.sendSilentDataSync('user-sync', {
+      type: 'CONVERSATION_READ',
+      conversationId: 'conv-1',
+    });
+
+    expect(prisma.userDevice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: 'user-sync',
+          supportsDataNotifications: true,
+        }),
+      }),
+    );
+    expect(sendMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        token: 'modern-token-1',
+        data: {
+          type: 'CONVERSATION_READ',
+          conversationId: 'conv-1',
+        },
+      }),
+    );
   });
 });

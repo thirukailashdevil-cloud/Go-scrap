@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".GoScrapApp"
@@ -19,11 +20,20 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="goscrap"
+                    android:host="chat" />
             </intent-filter>
         </activity>
 
@@ -39,7 +49,7 @@
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="goscrap_updates" />
+            android:value="direct_messages" />
 
         <service
             android:name=".notifications.GoScrapFirebaseMessagingService"
@@ -48,6 +58,28 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <receiver
+            android:name=".notifications.NotificationActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zovial.goscrap.action.NOTIF_REPLY" />
+                <action android:name="com.zovial.goscrap.action.NOTIF_MARK_READ" />
+                <action android:name="com.zovial.goscrap.action.NOTIF_MUTE" />
+                <action android:name="com.zovial.goscrap.action.NOTIF_DISMISS_CONVERSATION" />
+                <action android:name="com.zovial.goscrap.action.NOTIF_DISMISS_SUMMARY" />
+                <action android:name="com.zovial.goscrap.action.NOTIF_RETRY_REPLY" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".notifications.BootCompletedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

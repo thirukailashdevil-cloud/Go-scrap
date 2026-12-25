@@ -47,6 +47,12 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeById(id: String): Flow<ConversationEntity?>
 
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ConversationEntity?
+
+    @Query("SELECT * FROM conversations WHERE unreadCount > 0 ORDER BY lastMessageAt DESC")
+    suspend fun getUnreadConversations(): List<ConversationEntity>
+
     @Query("SELECT SUM(unreadCount) FROM conversations")
     fun observeTotalUnread(): Flow<Int?>
 
@@ -65,6 +71,15 @@ interface ConversationDao {
     @Query("UPDATE conversations SET isBlocked = :isBlocked WHERE id = :id")
     suspend fun updateBlocked(id: String, isBlocked: Boolean)
 
+    @Query("UPDATE conversations SET isMuted = :isMuted, mutedUntil = :mutedUntil WHERE id = :id")
+    suspend fun updateMute(id: String, isMuted: Boolean, mutedUntil: String?)
+
+    @Query("UPDATE conversations SET unreadCount = 0 WHERE id = :id")
+    suspend fun markReadLocally(id: String)
+
+    @Query("UPDATE conversations SET unreadCount = :unreadCount, lastMessage = :lastMessage, lastMessageAt = :lastMessageAt WHERE id = :id")
+    suspend fun updatePreviewAndUnread(id: String, unreadCount: Int, lastMessage: String, lastMessageAt: String)
+
     @Query("DELETE FROM conversations")
     suspend fun clear()
 }
@@ -77,8 +92,17 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE status IN ('PENDING', 'FAILED') ORDER BY createdMillis ASC")
     suspend fun getUnsentMessages(): List<MessageEntity>
 
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdMillis DESC LIMIT :limit")
+    suspend fun getRecentForConversation(conversationId: String, limit: Int = 8): List<MessageEntity>
+
     @Query("SELECT * FROM messages WHERE serverId = :serverId LIMIT 1")
     suspend fun findByServerId(serverId: String): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE clientMsgId = :clientMsgId LIMIT 1")
+    suspend fun findByClientMsgId(clientMsgId: String): MessageEntity?
+
+    @Query("DELETE FROM messages WHERE clientMsgId = :clientMsgId")
+    suspend fun deleteByClientMsgId(clientMsgId: String)
 
     @Query("SELECT MIN(createdIso) FROM messages WHERE conversationId = :conversationId AND serverId IS NOT NULL")
     suspend fun getOldestServerCreatedIso(conversationId: String): String?

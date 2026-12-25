@@ -1,5 +1,10 @@
-﻿-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepattributes Signature,InnerClasses,EnclosingMethod
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 -keep class com.zovial.goscrap.data.remote.dto.** { *; }
 -keepclassmembers class com.zovial.goscrap.data.remote.dto.** { *; }
+-keep class com.zovial.goscrap.notifications.DirectReplyWorker { *; }
+-keep class com.zovial.goscrap.notifications.NotificationActionWorker { *; }
+-keep class com.zovial.goscrap.notifications.NotificationActionReceiver { *; }
+-keep class com.zovial.goscrap.notifications.BootCompletedReceiver { *; }
+-keep class com.zovial.goscrap.notifications.GoScrapFirebaseMessagingService { *; }
 -dontwarn kotlinx.serialization.**

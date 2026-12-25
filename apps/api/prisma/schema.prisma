@@ -161,16 +161,18 @@ model EmailOtp {
 }
 
 model UserDevice {
-  id           String   @id @default(uuid()) @db.Uuid
-  userId       String   @map("user_id") @db.Uuid
-  deviceKey    String   @map("device_key")
-  deviceName   String?  @map("device_name")
-  platform     String   @default("android")
-  fcmToken     String?  @map("fcm_token")
-  isActive     Boolean  @default(true) @map("is_active")
-  lastActiveAt DateTime @default(now()) @map("last_active_at")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id                        String   @id @default(uuid()) @db.Uuid
+  userId                    String   @map("user_id") @db.Uuid
+  deviceKey                 String   @map("device_key")
+  deviceName                String?  @map("device_name")
+  platform                  String   @default("android")
+  appVersion                String?  @map("app_version")
+  supportsDataNotifications Boolean  @default(false) @map("supports_data_notifications")
+  fcmToken                  String?  @map("fcm_token")
+  isActive                  Boolean  @default(true) @map("is_active")
+  lastActiveAt              DateTime @default(now()) @map("last_active_at")
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -508,18 +510,22 @@ model ChatConversation {
 }
 
 model ChatParticipant {
-  id             String    @id @default(uuid()) @db.Uuid
-  conversationId String    @map("conversation_id") @db.Uuid
-  userId         String    @map("user_id") @db.Uuid
-  roleInChat     String    @default("MEMBER") @map("role_in_chat")
-  joinedAt       DateTime  @default(now()) @map("joined_at")
-  lastReadAt     DateTime? @map("last_read_at")
+  id              String    @id @default(uuid()) @db.Uuid
+  conversationId  String    @map("conversation_id") @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  roleInChat      String    @default("MEMBER") @map("role_in_chat")
+  joinedAt        DateTime  @default(now()) @map("joined_at")
+  lastReadAt      DateTime? @map("last_read_at")
+  isMuted         Boolean   @default(false) @map("is_muted")
+  mutedUntil      DateTime? @map("muted_until")
+  lastDismissedAt DateTime? @map("last_dismissed_at")
 
   conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, userId])
   @@index([userId])
+  @@index([userId, isMuted])
   @@map("chat_participants")
 }
 

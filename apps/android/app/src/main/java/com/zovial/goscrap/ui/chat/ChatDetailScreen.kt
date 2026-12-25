@@ -52,6 +52,7 @@ fun ChatDetailScreen(
     onRetry: (String) -> Unit,
     onTyping: () -> Unit,
     onMarkMessageRead: (MessageEntity) -> Unit,
+    onToggleMute: (conversationId: String, currentlyMuted: Boolean) -> Unit = { _, _ -> },
     onToggleBlock: (peerId: String, currentlyBlocked: Boolean) -> Unit,
     onViewPublicProfile: (peerId: String) -> Unit,
     onDismissPublicProfile: () -> Unit,
@@ -68,6 +69,21 @@ fun ChatDetailScreen(
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri -> attachmentUri = uri }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(conversation?.id) {
+        val id = conversation?.id
+        com.zovial.goscrap.notifications.ChatNotificationManager.setActiveConversation(id)
+        onDispose {
+            if (com.zovial.goscrap.notifications.ChatNotificationManager.getActiveConversationId() == id) {
+                com.zovial.goscrap.notifications.ChatNotificationManager.setActiveConversation(null)
+            }
+        }
+    }
+    LaunchedEffect(conversation?.id) {
+        val id = conversation?.id ?: return@LaunchedEffect
+        com.zovial.goscrap.notifications.ChatNotificationManager.cancelConversationNotification(context, id)
+    }
 
     var prevMessageCount by remember { mutableIntStateOf(0) }
     LaunchedEffect(messages.size) {
@@ -223,6 +239,19 @@ fun ChatDetailScreen(
                                         },
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text(if (conversation.isMuted) "Unmute Notifications" else "Mute Notifications") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (conversation.isMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        showMenu = false
+                                        onToggleMute(conversation.id, conversation.isMuted)
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text(if (conversation.isBlocked) "Unblock User" else "Block User") },
                                     leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null) },

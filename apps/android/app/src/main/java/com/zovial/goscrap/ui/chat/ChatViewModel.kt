@@ -275,6 +275,24 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun toggleMute(conversationId: String, currentlyMuted: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            container.chatRepository.toggleConversationMute(
+                conversationId = conversationId,
+                muted = !currentlyMuted,
+            ).onSuccess { nowMuted ->
+                _uiState.value = _uiState.value.copy(
+                    infoMessage = if (nowMuted) "Notifications muted for this chat." else "Notifications unmuted for this chat.",
+                )
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    error = PbHelpers.parseErrorMessage(err, "Could not update mute setting"),
+                )
+            }
+        }
+    }
+
     fun toggleBlock(peerId: String, conversationId: String = "", currentlyBlocked: Boolean = false) {
         if (peerId.isBlank()) return
         viewModelScope.launch {

@@ -219,6 +219,18 @@ interface GoScrapApi {
     @POST("chat/conversations/{id}/read")
     suspend fun markConversationRead(@Path("id") conversationId: String): OkResponseDto
 
+    @GET("chat/unread-summary")
+    suspend fun getUnreadSummary(): UnreadSummaryResponseDto
+
+    @PATCH("chat/conversations/{id}/mute")
+    suspend fun updateConversationMute(
+        @Path("id") conversationId: String,
+        @Body body: MuteConversationRequestDto,
+    ): MuteConversationResponseDto
+
+    @POST("chat/conversations/{id}/dismiss")
+    suspend fun recordNotificationDismissed(@Path("id") conversationId: String): OkResponseDto
+
     @POST("chat/device-tokens")
     suspend fun registerDeviceToken(@Body body: RegisterDeviceTokenRequestDto): OkResponseDto
 

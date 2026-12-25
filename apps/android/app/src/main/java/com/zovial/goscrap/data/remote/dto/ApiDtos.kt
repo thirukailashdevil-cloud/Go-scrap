@@ -237,6 +237,8 @@ data class UpdateFcmTokenRequestDto(
     val deviceId: String? = null,
     val deviceName: String? = null,
     val platform: String = "android",
+    val appVersion: String? = null,
+    val supportsDataNotifications: Boolean = true,
 )
 
 @Serializable
@@ -245,6 +247,8 @@ data class RegisterDeviceTokenRequestDto(
     val deviceId: String,
     val deviceName: String? = null,
     val platform: String = "android",
+    val appVersion: String? = null,
+    val supportsDataNotifications: Boolean = true,
 )
 
 @Serializable
@@ -597,7 +601,48 @@ data class ChatConversationDto(
     val lastMessage: ChatMessageDto? = null,
     val unreadCount: Int = 0,
     val isBlocked: Boolean = false,
+    val isMuted: Boolean = false,
+    val mutedUntil: String? = null,
     val pickup: PickupDto? = null,
+)
+
+@Serializable
+data class MuteConversationRequestDto(
+    val isMuted: Boolean,
+    val mutedUntil: String? = null,
+)
+
+@Serializable
+data class MuteConversationResponseDto(
+    val ok: Boolean = true,
+    val conversationId: String = "",
+    val isMuted: Boolean = false,
+    val mutedUntil: String? = null,
+)
+
+@Serializable
+data class UnreadConversationSummaryDto(
+    val conversationId: String = "",
+    val type: String = "DIRECT",
+    val title: String = "",
+    val isGroup: Boolean = false,
+    val unreadCount: Int = 0,
+    val isMuted: Boolean = false,
+    val mutedUntil: String? = null,
+    val lastMessageBody: String = "",
+    val lastMessageType: String? = null,
+    val lastMessageAt: String? = null,
+    val lastSenderId: String? = null,
+    val lastSenderName: String? = null,
+    val lastSenderAvatarUrl: String? = null,
+    val conversationAvatarUrl: String? = null,
+)
+
+@Serializable
+data class UnreadSummaryResponseDto(
+    val totalUnreadMessages: Int = 0,
+    val unreadConversationsCount: Int = 0,
+    val conversations: List<UnreadConversationSummaryDto> = emptyList(),
 )
 
 @Serializable

@@ -6,6 +6,7 @@ import {
   Headers,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   UploadedFile,
@@ -20,6 +21,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   CreateConversationDto,
   CreateDirectConversationDto,
+  MuteConversationDto,
   RegisterDeviceTokenDto,
   SendMessageDto,
   UnregisterDeviceTokenDto,
@@ -39,6 +41,11 @@ export class ChatController {
   @Get('conversations')
   listConversations(@CurrentUser() user: AuthUser) {
     return this.chatService.listConversations(user.id);
+  }
+
+  @Get('unread-summary')
+  getUnreadSummary(@CurrentUser() user: AuthUser) {
+    return this.chatService.getUnreadSummary(user.id);
   }
 
   @Post('conversations')
@@ -108,6 +115,23 @@ export class ChatController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.chatService.markConversationRead(user.id, id);
+  }
+
+  @Patch('conversations/:id/mute')
+  updateMute(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MuteConversationDto,
+  ) {
+    return this.chatService.updateConversationMute(user.id, id, dto);
+  }
+
+  @Post('conversations/:id/dismiss')
+  markDismissed(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.chatService.recordNotificationDismissed(user.id, id);
   }
 
   @Post('device-tokens')

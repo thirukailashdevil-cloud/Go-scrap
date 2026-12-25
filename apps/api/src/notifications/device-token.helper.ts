@@ -6,6 +6,8 @@ export interface DeviceTokenRegistrationInput {
   deviceId?: string;
   deviceName?: string;
   platform?: string;
+  appVersion?: string;
+  supportsDataNotifications?: boolean;
 }
 
 function hashTokenKey(raw: string): string {
@@ -49,6 +51,12 @@ export async function upsertUserFcmDevice(
         fcmToken: cleaned || null,
         deviceName: dto.deviceName?.trim() || undefined,
         platform: dto.platform?.trim() || 'android',
+        ...(dto.appVersion !== undefined
+          ? { appVersion: dto.appVersion.trim() || null }
+          : {}),
+        ...(dto.supportsDataNotifications !== undefined
+          ? { supportsDataNotifications: Boolean(dto.supportsDataNotifications) }
+          : {}),
         isActive: Boolean(cleaned),
         lastActiveAt: new Date(),
       },
@@ -57,6 +65,8 @@ export async function upsertUserFcmDevice(
         deviceKey,
         deviceName: dto.deviceName?.trim() || null,
         platform: dto.platform?.trim() || 'android',
+        appVersion: dto.appVersion?.trim() || null,
+        supportsDataNotifications: Boolean(dto.supportsDataNotifications),
         fcmToken: cleaned || null,
         isActive: Boolean(cleaned),
       },

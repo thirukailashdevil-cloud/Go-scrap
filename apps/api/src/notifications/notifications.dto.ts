@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class RegisterNotificationDeviceDto {
   @ApiProperty({ description: 'Firebase Cloud Messaging registration token' })
@@ -21,6 +21,20 @@ export class RegisterNotificationDeviceDto {
   @IsOptional()
   @IsString()
   platform?: string;
+
+  @ApiPropertyOptional({ example: '1.0.4' })
+  @IsOptional()
+  @IsString()
+  appVersion?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, server delivers data-only high-priority FCM payloads so the Android app renders grouped MessagingStyle notifications without OS duplicates.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  supportsDataNotifications?: boolean;
 }
 
 export class UnregisterNotificationDeviceDto {

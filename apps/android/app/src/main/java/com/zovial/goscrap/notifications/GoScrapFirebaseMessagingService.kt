@@ -1,21 +1,10 @@
 package com.zovial.goscrap.notifications
 
-import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.zovial.goscrap.GoScrapApp
-import com.zovial.goscrap.MainActivity
-import com.zovial.goscrap.R
+import com.zovial.goscrap.core.util.PbHelpers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,82 +25,122 @@ class GoScrapFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val app = applicationContext as? GoScrapApp
-        val session = app?.let { runBlocking { it.container.sessionStore.current() } }
-        if (session != null && (!session.isLoggedIn || !session.notificationsEnabled)) {
+        val app = applicationContext as? GoScrapApp ?: return
+        val session = runBlocking { app.container.sessionStore.current() }
+        if (!session.isLoggedIn) return
+
+        val data = message.data
+        val type = data["type"].orEmpty()
+
+        // Handle silent multi-device sync events even if notification popups are muted.
+        if (type == "CONVERSATION_READ") {
+            val convId = data["conversationId"].orEmpty()
+            val totalUnread = data["totalUnreadMessages"]?.toIntOrNull()
+            val unreadConvs = data["unreadConversationsCount"]?.toIntOrNull()
+            if (convId.isNotBlank()) {
+                runBlocking {
+                    app.container.database.conversationDao().markReadLocally(convId)
+                    ChatNotificationManager.cancelConversationNotification(
+                        context = this@GoScrapFirebaseMessagingService,
+                        conversationId = convId,
+                        backendTotalMessages = totalUnread,
+                        backendUnreadConversations = unreadConvs,
+                    )
+                }
+            }
             return
         }
-        val title = message.notification?.title ?: message.data["title"] ?: "GO SCRAP"
-        val body = message.notification?.body ?: message.data["body"] ?: "You have a new update."
-        val conversationId = message.data["conversationId"]
-        val requestId = message.data["requestId"]
-        val type = message.data["type"]
-        showLocalNotification(this, title, body, conversationId, requestId, type)
+
+        if (type == "CONVERSATION_MUTED") {
+            val convId = data["conversationId"].orEmpty()
+            val isMuted = data["isMuted"].equals("true", ignoreCase = true)
+            val mutedUntil = data["mutedUntil"]?.takeIf { it.isNotBlank() }
+            if (convId.isNotBlank()) {
+                runBlocking {
+                    app.container.database.conversationDao().updateMute(convId, isMuted, mutedUntil)
+                    if (isMuted) {
+                        ChatNotificationManager.cancelConversationNotification(
+                            context = this@GoScrapFirebaseMessagingService,
+                            conversationId = convId,
+                        )
+                    } else {
+                        ChatNotificationManager.refreshGroupSummary(
+                            context = this@GoScrapFirebaseMessagingService,
+                            useBackendFetchIfMissing = true,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        if (!session.notificationsEnabled) return
+
+        val conversationId = data["conversationId"].orEmpty()
+        if (type == "CHAT_MESSAGE" && conversationId.isNotBlank()) {
+            val createdIso = data["createdAt"]?.takeIf { it.isNotBlank() }
+                ?: java.time.Instant.now().toString()
+            val createdMillis = PbHelpers.parseTimestampMillis(createdIso)
+                .takeIf { it > 0L } ?: System.currentTimeMillis()
+            val isGroup = data["isGroup"].equals("true", ignoreCase = true)
+            val isMuted = data["isMuted"].equals("true", ignoreCase = true)
+            val senderName = data["senderName"].orEmpty()
+                .ifBlank { message.notification?.title ?: data["title"] ?: "Member" }
+            val body = data["messageBody"].orEmpty()
+                .ifBlank { message.notification?.body ?: data["body"] ?: "New message" }
+
+            val push = IncomingChatPush(
+                conversationId = conversationId,
+                conversationType = data["conversationType"].orEmpty().ifBlank { "DIRECT" },
+                conversationTitle = data["conversationTitle"].orEmpty().ifBlank { senderName },
+                messageId = data["messageId"].orEmpty(),
+                clientMsgId = data["clientMsgId"].orEmpty(),
+                senderId = data["senderId"].orEmpty(),
+                senderName = senderName,
+                senderAvatarUrl = data["senderAvatarUrl"].orEmpty(),
+                senderGoScrapId = data["senderGoScrapId"].orEmpty(),
+                messageBody = body,
+                messageType = data["messageType"].orEmpty().ifBlank { "TEXT" },
+                createdAtIso = createdIso,
+                createdMillis = createdMillis,
+                isGroup = isGroup,
+                conversationUnreadCount = data["conversationUnreadCount"]?.toIntOrNull(),
+                totalUnreadMessages = data["totalUnreadMessages"]?.toIntOrNull(),
+                unreadConversationsCount = data["unreadConversationsCount"]?.toIntOrNull(),
+                isMuted = isMuted,
+            )
+
+            runBlocking {
+                ChatNotificationManager.handleIncomingChatPush(
+                    context = this@GoScrapFirebaseMessagingService,
+                    push = push,
+                )
+            }
+            return
+        }
+
+        // System, pickup status, complaint, and admin agent-request announcements
+        val title = message.notification?.title ?: data["title"] ?: "GO SCRAP"
+        val body = message.notification?.body ?: data["body"] ?: "You have a new update."
+        ChatNotificationManager.showAnnouncementNotification(
+            context = this,
+            title = title,
+            body = body,
+            notificationIdKey = data["notificationId"],
+            notificationType = type.ifBlank { null },
+            requestId = data["requestId"],
+            pickupId = data["pickupId"],
+        )
     }
 
     companion object {
-        const val CHANNEL_ID = "goscrap_updates"
-        const val EXTRA_CONVERSATION_ID = "conversationId"
-        const val EXTRA_NOTIFICATION_TYPE = "notificationType"
-        const val EXTRA_AGENT_REQUEST_ID = "requestId"
+        const val CHANNEL_ID = NotificationChannels.DIRECT_MESSAGES
+        const val EXTRA_CONVERSATION_ID = ChatNotificationManager.EXTRA_CONVERSATION_ID
+        const val EXTRA_NOTIFICATION_TYPE = ChatNotificationManager.EXTRA_NOTIFICATION_TYPE
+        const val EXTRA_AGENT_REQUEST_ID = ChatNotificationManager.EXTRA_AGENT_REQUEST_ID
 
         fun ensureChannel(context: Context) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "GO SCRAP Updates",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Pickup status updates and chat messages"
-            }
-            nm.createNotificationChannel(channel)
-        }
-
-        fun showLocalNotification(
-            context: Context,
-            title: String,
-            body: String,
-            conversationId: String? = null,
-            requestId: String? = null,
-            notificationType: String? = null,
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) return
-            }
-            ensureChannel(context)
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                if (!conversationId.isNullOrBlank()) {
-                    putExtra(EXTRA_CONVERSATION_ID, conversationId)
-                }
-                if (!requestId.isNullOrBlank()) {
-                    putExtra(EXTRA_AGENT_REQUEST_ID, requestId)
-                }
-                if (!notificationType.isNullOrBlank()) {
-                    putExtra(EXTRA_NOTIFICATION_TYPE, notificationType)
-                    putExtra("type", notificationType)
-                }
-            }
-            val requestCode = (conversationId ?: requestId)?.hashCode() ?: System.currentTimeMillis().toInt()
-            val pi = PendingIntent.getActivity(
-                context,
-                requestCode,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification_small)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setAutoCancel(true)
-                .setContentIntent(pi)
-                .build()
-            NotificationManagerCompat.from(context).notify(System.currentTimeMillis().toInt(), notif)
+            NotificationChannels.ensureAll(context)
         }
     }
 }

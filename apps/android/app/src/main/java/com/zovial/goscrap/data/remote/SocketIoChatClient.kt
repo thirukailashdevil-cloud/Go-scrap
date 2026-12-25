@@ -18,6 +18,14 @@ data class SocketReadEvent(
     val conversationId: String,
     val userId: String,
     val readAt: String,
+    val totalUnreadMessages: Int? = null,
+    val unreadConversationsCount: Int? = null,
+)
+
+data class SocketMuteEvent(
+    val conversationId: String,
+    val isMuted: Boolean,
+    val mutedUntil: String? = null,
 )
 
 data class SocketDeliveredEvent(
@@ -52,6 +60,12 @@ class SocketIoChatClient(private val json: Json) {
 
     private val _readEvents = MutableSharedFlow<SocketReadEvent>(extraBufferCapacity = 32)
     val readEvents: SharedFlow<SocketReadEvent> = _readEvents.asSharedFlow()
+
+    private val _conversationReadEvents = MutableSharedFlow<SocketReadEvent>(extraBufferCapacity = 32)
+    val conversationReadEvents: SharedFlow<SocketReadEvent> = _conversationReadEvents.asSharedFlow()
+
+    private val _muteEvents = MutableSharedFlow<SocketMuteEvent>(extraBufferCapacity = 32)
+    val muteEvents: SharedFlow<SocketMuteEvent> = _muteEvents.asSharedFlow()
 
     private val _deliveredEvents = MutableSharedFlow<SocketDeliveredEvent>(extraBufferCapacity = 32)
     val deliveredEvents: SharedFlow<SocketDeliveredEvent> = _deliveredEvents.asSharedFlow()
@@ -115,8 +129,30 @@ class SocketIoChatClient(private val json: Json) {
             val convId = obj.optString("conversationId")
             val userId = obj.optString("userId")
             val readAt = obj.optString("readAt")
+            val totalUnread = if (obj.has("totalUnreadMessages")) obj.optInt("totalUnreadMessages") else null
+            val unreadConvs = if (obj.has("unreadConversationsCount")) obj.optInt("unreadConversationsCount") else null
             if (convId.isNotBlank() && userId.isNotBlank()) {
-                _readEvents.tryEmit(SocketReadEvent(convId, userId, readAt))
+                _readEvents.tryEmit(SocketReadEvent(convId, userId, readAt, totalUnread, unreadConvs))
+            }
+        }
+        client.on("conversation_read") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val userId = obj.optString("userId")
+            val readAt = obj.optString("readAt")
+            val totalUnread = if (obj.has("totalUnreadMessages")) obj.optInt("totalUnreadMessages") else null
+            val unreadConvs = if (obj.has("unreadConversationsCount")) obj.optInt("unreadConversationsCount") else null
+            if (convId.isNotBlank()) {
+                _conversationReadEvents.tryEmit(SocketReadEvent(convId, userId, readAt, totalUnread, unreadConvs))
+            }
+        }
+        client.on("conversation_mute_updated") { args ->
+            val obj = args.firstOrNull() as? JSONObject ?: return@on
+            val convId = obj.optString("conversationId")
+            val isMuted = obj.optBoolean("isMuted", false)
+            val mutedUntil = obj.optString("mutedUntil").takeIf { it.isNotBlank() && it != "null" }
+            if (convId.isNotBlank()) {
+                _muteEvents.tryEmit(SocketMuteEvent(convId, isMuted, mutedUntil))
             }
         }
         client.on("typing_update") { args ->

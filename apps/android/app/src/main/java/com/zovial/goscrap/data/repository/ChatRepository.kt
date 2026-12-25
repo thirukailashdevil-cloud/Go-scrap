@@ -13,7 +13,9 @@ import com.zovial.goscrap.data.remote.dto.ChatConversationDto
 import com.zovial.goscrap.data.remote.dto.ChatMessageDto
 import com.zovial.goscrap.data.remote.dto.CreateConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.CreateDirectConversationRequestDto
+import com.zovial.goscrap.data.remote.dto.MuteConversationRequestDto
 import com.zovial.goscrap.data.remote.dto.SendMessageRequestDto
+import com.zovial.goscrap.notifications.ChatNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -74,6 +76,28 @@ class ChatRepository(
                     db.messageDao().markSentAsRead(evt.conversationId, myId)
                 }
                 refreshConversations()
+            }
+        }
+        scope.launch {
+            socketClient.conversationReadEvents.collect { evt ->
+                db.conversationDao().markReadLocally(evt.conversationId)
+                ChatNotificationManager.cancelConversationNotification(
+                    context = context,
+                    conversationId = evt.conversationId,
+                    backendTotalMessages = evt.totalUnreadMessages,
+                    backendUnreadConversations = evt.unreadConversationsCount,
+                )
+                refreshConversations()
+            }
+        }
+        scope.launch {
+            socketClient.muteEvents.collect { evt ->
+                db.conversationDao().updateMute(evt.conversationId, evt.isMuted, evt.mutedUntil)
+                if (evt.isMuted) {
+                    ChatNotificationManager.cancelConversationNotification(context, evt.conversationId)
+                } else {
+                    ChatNotificationManager.refreshGroupSummary(context, useBackendFetchIfMissing = true)
+                }
             }
         }
         scope.launch {
@@ -298,8 +322,28 @@ class ChatRepository(
         runCatching {
             api.markConversationRead(conversationId)
             socketClient.markRead(conversationId)
+            db.conversationDao().markReadLocally(conversationId)
+            ChatNotificationManager.cancelConversationNotification(context, conversationId)
             refreshConversations()
         }
+    }
+
+    suspend fun toggleConversationMute(
+        conversationId: String,
+        muted: Boolean,
+        mutedUntil: String? = null,
+    ): Result<Boolean> = runCatching {
+        val resp = api.updateConversationMute(
+            conversationId,
+            MuteConversationRequestDto(isMuted = muted, mutedUntil = mutedUntil),
+        )
+        db.conversationDao().updateMute(conversationId, resp.isMuted, resp.mutedUntil)
+        if (resp.isMuted) {
+            ChatNotificationManager.cancelConversationNotification(context, conversationId)
+        } else {
+            ChatNotificationManager.refreshGroupSummary(context, useBackendFetchIfMissing = true)
+        }
+        resp.isMuted
     }
 
     suspend fun setConversationBlocked(conversationId: String, blocked: Boolean) {
@@ -342,6 +386,8 @@ class ChatRepository(
             isPeerTyping = false,
             isParticipantA = true,
             isBlocked = isBlocked,
+            isMuted = isMuted,
+            mutedUntil = mutedUntil,
         )
     }
 
@@ -357,6 +403,8 @@ class ChatRepository(
             serverId = id,
             conversationId = conversationId,
             senderId = senderId,
+            senderName = sender?.fullName.orEmpty(),
+            senderAvatarUrl = sender?.avatarUrl.orEmpty(),
             body = body,
             attachmentUrl = attachments.firstOrNull()?.url.orEmpty(),
             localAttachmentUri = null,
