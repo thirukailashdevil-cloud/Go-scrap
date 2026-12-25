@@ -136,4 +136,64 @@ describe('ChatService (Mute, Dismiss, Unread Summary & Sync)', () => {
     expect(summary.conversations[0].title).toBe('Alice');
     expect(summary.conversations[0].unreadCount).toBe(3);
   });
+
+  it('aggregates 5 + 3 + 7 = 15 unread messages across 3 conversations including same sender in separate conversations', async () => {
+    const now = new Date('2026-12-25T10:00:00.000Z');
+    const makeConv = (id: string, type: ChatConversationType, title: string | null, peerName: string) => ({
+      conversationId: id,
+      userId: 'me',
+      lastReadAt: null,
+      isMuted: false,
+      mutedUntil: null,
+      conversation: {
+        id,
+        type,
+        title,
+        lastMessageAt: now,
+        participants: [
+          { userId: 'me', user: { id: 'me', fullName: 'Me', avatarUrl: null, showOnlineStatus: true, showLastSeen: true, isOnline: true, lastSeenAt: now } },
+          { userId: 'peer-a', user: { id: 'peer-a', fullName: peerName, avatarUrl: null, showOnlineStatus: true, showLastSeen: true, isOnline: true, lastSeenAt: now } },
+        ],
+        messages: [
+          {
+            id: `msg-${id}`,
+            body: `Latest from ${id}`,
+            messageType: ChatMessageType.TEXT,
+            createdAt: now,
+            senderId: 'peer-a',
+            sender: { id: 'peer-a', fullName: peerName, avatarUrl: null },
+          },
+        ],
+      },
+    });
+
+    const prisma: any = {
+      chatParticipant: {
+        findMany: jest.fn().mockResolvedValue([
+          makeConv('conv-direct-a', ChatConversationType.DIRECT, null, 'Thirukailash RN'),
+          makeConv('conv-pickup-a', ChatConversationType.PICKUP_CHAT, 'Pickup GS-100', 'Thirukailash RN'),
+          makeConv('conv-direct-b', ChatConversationType.DIRECT, null, 'Kumar'),
+        ]),
+      },
+      chatMessage: {
+        count: jest
+          .fn()
+          .mockResolvedValueOnce(5)
+          .mockResolvedValueOnce(3)
+          .mockResolvedValueOnce(7),
+      },
+    };
+
+    const service = new ChatService(prisma, {} as any, {} as any);
+    const summary = await service.getUnreadSummary('me');
+
+    expect(summary.totalUnreadMessages).toBe(15);
+    expect(summary.unreadConversationsCount).toBe(3);
+    expect(summary.conversations.map((c) => c.conversationId)).toEqual([
+      'conv-direct-a',
+      'conv-pickup-a',
+      'conv-direct-b',
+    ]);
+    expect(summary.conversations.map((c) => c.unreadCount)).toEqual([5, 3, 7]);
+  });
 });

@@ -1,6 +1,7 @@
 package com.zovial.goscrap.notifications
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,7 @@ import androidx.core.graphics.drawable.IconCompat
 import com.zovial.goscrap.GoScrapApp
 import com.zovial.goscrap.MainActivity
 import com.zovial.goscrap.R
+import com.zovial.goscrap.core.util.PbHelpers
 import com.zovial.goscrap.data.local.db.ConversationEntity
 import com.zovial.goscrap.data.local.db.MessageEntity
 import kotlinx.coroutines.Dispatchers
@@ -50,11 +52,10 @@ data class IncomingChatPush(
 object ChatNotificationManager {
     const val GROUP_KEY_CHAT = "com.zovial.goscrap.NOTIFICATION_GROUP_CHAT"
     const val SUMMARY_NOTIFICATION_ID = 10001
-    private const val CONVERSATION_ID_BASE = 20000
-    private const val CONVERSATION_ID_SPAN = 900000
+    const val CONVERSATION_NOTIFICATION_ID = 20000
     private const val ANNOUNCEMENT_ID_BASE = 1000000
     private const val MAX_SEEN_IDS = 300
-    private const val MAX_MESSAGES_IN_STYLE = 8
+    private const val MAX_MESSAGES_IN_STYLE = 10
 
     const val KEY_TEXT_REPLY = "key_text_reply"
     const val EXTRA_CONVERSATION_ID = "conversationId"
@@ -96,8 +97,12 @@ object ChatNotificationManager {
 
     fun getActiveConversationId(): String? = activeConversationId.get()
 
-    fun notificationIdForConversation(conversationId: String): Int =
-        CONVERSATION_ID_BASE + (abs(conversationId.hashCode()) % CONVERSATION_ID_SPAN)
+    /**
+     * Collision-free per-conversation notification tag.
+     * Android uniquely identifies notifications by (tag, id), guaranteeing that
+     * even two different conversations with the same sender never collide.
+     */
+    fun tagForConversation(conversationId: String): String = "chat:$conversationId"
 
     private fun shortcutIdForConversation(conversationId: String): String =
         "chat_$conversationId"
@@ -112,6 +117,27 @@ object ChatNotificationManager {
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
+    private fun isConversationNotificationActive(context: Context, conversationId: String): Boolean {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        val targetTag = tagForConversation(conversationId)
+        return runCatching {
+            nm.activeNotifications.any {
+                it.tag == targetTag && it.id == CONVERSATION_NOTIFICATION_ID
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun countActiveConversationNotifications(context: Context): Int {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return 0
+        return runCatching {
+            nm.activeNotifications.count {
+                it.tag?.startsWith("chat:") == true && it.id == CONVERSATION_NOTIFICATION_ID
+            }
+        }.getOrDefault(0)
+    }
+
     suspend fun handleIncomingChatPush(
         context: Context,
         push: IncomingChatPush,
@@ -122,15 +148,62 @@ object ChatNotificationManager {
         if (!session.isLoggedIn || !session.notificationsEnabled) return@withContext
         if (push.conversationId.isBlank()) return@withContext
 
-        // Duplicate detection via bounded memory cache + Room database
+        // Duplicate detection via Room database first (survives process death), then in-memory cache
         if (push.messageId.isNotBlank()) {
-            if (!seenMessageIds.add(push.messageId)) return@withContext
             val existing = container.database.messageDao().findByServerId(push.messageId)
             if (existing != null) return@withContext
+            if (seenMessageIds.contains(push.messageId)) return@withContext
         }
         if (push.clientMsgId.isNotBlank()) {
             val existingClient = container.database.messageDao().findByClientMsgId(push.clientMsgId)
             if (existingClient != null) return@withContext
+        }
+
+        // Retrieve missing conversation metadata from local Room or backend when needed
+        var existingConv = container.database.conversationDao().getById(push.conversationId)
+        var resolvedTitle = push.conversationTitle.ifBlank { existingConv?.peerName.orEmpty() }
+            .ifBlank { push.senderName }
+        var resolvedAvatar = push.senderAvatarUrl.ifBlank { existingConv?.peerAvatarUrl.orEmpty() }
+        var resolvedIsGroup = push.isGroup
+        var resolvedConvType = push.conversationType.ifBlank { existingConv?.type.orEmpty() }.ifBlank { "DIRECT" }
+
+        if (existingConv == null || resolvedTitle.isBlank()) {
+            val remoteConv = runCatching { container.api.getConversation(push.conversationId) }.getOrNull()
+            if (remoteConv != null) {
+                val peer = remoteConv.participants.firstOrNull { it.userId != session.userId }?.user
+                resolvedIsGroup = remoteConv.participants.size > 2
+                resolvedConvType = remoteConv.type
+                resolvedTitle = when {
+                    resolvedIsGroup && !remoteConv.title.isNullOrBlank() -> remoteConv.title
+                    remoteConv.type == "DIRECT" && peer != null -> peer.fullName
+                    !remoteConv.title.isNullOrBlank() && peer != null -> "${remoteConv.title} · ${peer.fullName}"
+                    peer != null -> peer.fullName
+                    else -> resolvedTitle.ifBlank { "Chat" }
+                }
+                if (resolvedAvatar.isBlank()) {
+                    resolvedAvatar = peer?.avatarUrl.orEmpty()
+                }
+                val newConv = ConversationEntity(
+                    id = remoteConv.id,
+                    type = remoteConv.type,
+                    peerId = peer?.id ?: push.senderId,
+                    peerGoScrapId = peer?.goScrapId ?: push.senderGoScrapId,
+                    peerName = resolvedTitle,
+                    peerAvatarUrl = resolvedAvatar,
+                    peerOnline = peer?.isOnline ?: false,
+                    peerLastSeen = peer?.lastSeenAt.orEmpty(),
+                    lastMessage = push.messageBody,
+                    lastMessageAt = push.createdAtIso,
+                    unreadCount = push.conversationUnreadCount ?: remoteConv.unreadCount.coerceAtLeast(1),
+                    isPeerTyping = false,
+                    isParticipantA = true,
+                    isBlocked = remoteConv.isBlocked,
+                    isMuted = remoteConv.isMuted || push.isMuted,
+                    mutedUntil = remoteConv.mutedUntil,
+                )
+                container.database.conversationDao().upsert(newConv)
+                existingConv = newConv
+            }
         }
 
         // Persist message into Room so history & offline access stay consistent
@@ -140,8 +213,8 @@ object ChatNotificationManager {
             serverId = push.messageId.ifBlank { null },
             conversationId = push.conversationId,
             senderId = push.senderId,
-            senderName = push.senderName,
-            senderAvatarUrl = push.senderAvatarUrl,
+            senderName = push.senderName.ifBlank { resolvedTitle },
+            senderAvatarUrl = push.senderAvatarUrl.ifBlank { resolvedAvatar },
             body = push.messageBody,
             attachmentUrl = "",
             localAttachmentUri = null,
@@ -153,7 +226,10 @@ object ChatNotificationManager {
         )
         container.database.messageDao().upsert(messageEntity)
 
-        val existingConv = container.database.conversationDao().getById(push.conversationId)
+        if (push.messageId.isNotBlank()) {
+            seenMessageIds.add(push.messageId)
+        }
+
         val isMutedLocally = push.isMuted || (existingConv?.isMuted == true && isStillMuted(existingConv.mutedUntil))
         val unreadCount = push.conversationUnreadCount
             ?: ((existingConv?.unreadCount ?: 0) + 1)
@@ -169,11 +245,11 @@ object ChatNotificationManager {
             container.database.conversationDao().upsert(
                 ConversationEntity(
                     id = push.conversationId,
-                    type = push.conversationType.ifBlank { "DIRECT" },
+                    type = resolvedConvType,
                     peerId = push.senderId,
                     peerGoScrapId = push.senderGoScrapId,
-                    peerName = push.conversationTitle.ifBlank { push.senderName.ifBlank { "Chat" } },
-                    peerAvatarUrl = push.senderAvatarUrl,
+                    peerName = resolvedTitle.ifBlank { "Chat" },
+                    peerAvatarUrl = resolvedAvatar,
                     peerOnline = false,
                     peerLastSeen = "",
                     lastMessage = push.messageBody,
@@ -192,15 +268,17 @@ object ChatNotificationManager {
         if (activeConversationId.get() == push.conversationId) return@withContext
         if (!canPostNotifications(context)) return@withContext
 
+        // Alert once when the notification is newly created; silently update existing active notification.
+        val alreadyActive = isConversationNotificationActive(context, push.conversationId)
         showConversationNotification(
             context = context,
             conversationId = push.conversationId,
-            conversationTitle = push.conversationTitle.ifBlank { push.senderName.ifBlank { "Chat" } },
-            isGroup = push.isGroup,
+            conversationTitle = resolvedTitle.ifBlank { "Chat" },
+            isGroup = resolvedIsGroup,
             unreadCount = unreadCount,
-            latestAvatarUrl = push.senderAvatarUrl.ifBlank { existingConv?.peerAvatarUrl.orEmpty() },
+            latestAvatarUrl = resolvedAvatar,
             latestTimestampMillis = push.createdMillis,
-            onlyAlertOnce = false,
+            onlyAlertOnce = alreadyActive,
         )
 
         refreshGroupSummary(
@@ -235,7 +313,7 @@ object ChatNotificationManager {
 
         val recent = container.database.messageDao()
             .getRecentForConversation(conversationId, MAX_MESSAGES_IN_STYLE)
-            .reversed()
+            .sortedBy { it.createdMillis }
 
         val convEntity = container.database.conversationDao().getById(conversationId)
         val title = conversationTitle.ifBlank { convEntity?.peerName.orEmpty() }.ifBlank { "Conversation" }
@@ -247,9 +325,10 @@ object ChatNotificationManager {
             .setName(myName)
             .build()
 
+        // Only set conversationTitle for true group conversations (never for 1-to-1 chats).
         val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
             .setGroupConversation(isGroup)
-            .setConversationTitle(if (isGroup || unreadCount > 1) title else null)
+            .setConversationTitle(if (isGroup) title else null)
 
         val personCache = mutableMapOf<String, Person>()
         for (msg in recent) {
@@ -257,7 +336,8 @@ object ChatNotificationManager {
             val senderPerson = if (isMe) {
                 selfPerson
             } else {
-                personCache.getOrPut(msg.senderId.ifBlank { title }) {
+                val key = msg.senderId.ifBlank { msg.senderName.ifBlank { title } }
+                personCache.getOrPut(key) {
                     val senderDisplayName = msg.senderName.ifBlank { title }
                     val icon = if (msg.senderAvatarUrl.isNotBlank()) {
                         NotificationAvatarCache.loadIcon(context, msg.senderAvatarUrl, senderDisplayName)
@@ -265,16 +345,19 @@ object ChatNotificationManager {
                         conversationIcon
                     }
                     Person.Builder()
-                        .setKey(msg.senderId.ifBlank { senderDisplayName })
+                        .setKey(key)
                         .setName(senderDisplayName)
                         .setIcon(icon)
                         .build()
                 }
             }
+            val rawBody = msg.body.ifBlank {
+                if (msg.attachmentUrl.isNotBlank()) "Photo" else "New message"
+            }
             val displayText = when (msg.status) {
-                "SENDING" -> "${msg.body} (Sending...)"
-                "FAILED" -> "${msg.body} (Not sent)"
-                else -> msg.body
+                "SENDING" -> "$rawBody (Sending...)"
+                "FAILED" -> "$rawBody (Not sent)"
+                else -> rawBody
             }
             messagingStyle.addMessage(displayText, msg.createdMillis, senderPerson)
         }
@@ -293,7 +376,7 @@ object ChatNotificationManager {
             )
         }
 
-        // Dynamic conversation shortcut for Android 11+ Conversations section
+        // Dynamic long-lived conversation shortcut for Android 11+ Conversations section
         val shortcutId = shortcutIdForConversation(conversationId)
         pushConversationShortcut(
             context = context,
@@ -301,21 +384,18 @@ object ChatNotificationManager {
             conversationId = conversationId,
             title = title,
             icon = conversationIcon,
-            isGroup = isGroup,
         )
 
         val openIntent = buildOpenChatIntent(context, conversationId)
-        val notifId = notificationIdForConversation(conversationId)
         val contentPi = PendingIntent.getActivity(
             context,
-            notifId,
+            0,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val dismissPi = buildReceiverPendingIntent(
             context = context,
-            requestCode = notifId + 1,
             action = ACTION_DISMISS_CONVERSATION,
             immutable = true,
             conversationId = conversationId,
@@ -325,7 +405,6 @@ object ChatNotificationManager {
 
         val markReadPi = buildReceiverPendingIntent(
             context = context,
-            requestCode = notifId + 2,
             action = ACTION_MARK_READ,
             immutable = true,
             conversationId = conversationId,
@@ -335,7 +414,6 @@ object ChatNotificationManager {
 
         val mutePi = buildReceiverPendingIntent(
             context = context,
-            requestCode = notifId + 3,
             action = ACTION_MUTE,
             immutable = true,
             conversationId = conversationId,
@@ -345,7 +423,6 @@ object ChatNotificationManager {
 
         val replyPi = buildReceiverPendingIntent(
             context = context,
-            requestCode = notifId + 4,
             action = ACTION_REPLY,
             immutable = false, // Required by Android 12+ for RemoteInput inline replies
             conversationId = conversationId,
@@ -386,6 +463,9 @@ object ChatNotificationManager {
         val channelId = NotificationChannels.channelForChat(isGroup)
         val sortKey = (Long.MAX_VALUE - latestTimestampMillis).toString().padStart(19, '0')
         val unreadSubText = if (unreadCount > 1) "$unreadCount new" else null
+        val latestMessagePreview = recent.lastOrNull()?.let { m ->
+            m.body.ifBlank { if (m.attachmentUrl.isNotBlank()) "Photo" else "New message" }
+        } ?: "New message"
 
         val publicVersion = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notification_small)
@@ -400,10 +480,10 @@ object ChatNotificationManager {
             .setSmallIcon(R.drawable.ic_notification_small)
             .setLargeIcon(NotificationAvatarCache.loadBitmap(context, resolvedAvatarUrl, title))
             .setContentTitle(title)
-            .setContentText(recent.lastOrNull()?.body ?: "New message")
+            .setContentText(latestMessagePreview)
             .setSubText(unreadSubText)
             .setStyle(messagingStyle)
-            .setNumber(unreadCount.coerceAtLeast(1))
+            .setNumber(unreadCount.coerceAtLeast(0))
             .setWhen(latestTimestampMillis)
             .setShowWhen(true)
             .setGroup(GROUP_KEY_CHAT)
@@ -425,7 +505,6 @@ object ChatNotificationManager {
         if (!retryClientMsgId.isNullOrBlank() && !retryBody.isNullOrBlank()) {
             val retryPi = buildReceiverPendingIntent(
                 context = context,
-                requestCode = notifId + 5,
                 action = ACTION_RETRY_REPLY,
                 immutable = true,
                 conversationId = conversationId,
@@ -443,7 +522,12 @@ object ChatNotificationManager {
             )
         }
 
-        NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        // Notify using stable (tag, id) pair so updates replace the exact conversation notification.
+        NotificationManagerCompat.from(context).notify(
+            tagForConversation(conversationId),
+            CONVERSATION_NOTIFICATION_ID,
+            builder.build(),
+        )
     }
 
     suspend fun refreshGroupSummary(
@@ -459,13 +543,22 @@ object ChatNotificationManager {
         val container = app.container
         val nm = NotificationManagerCompat.from(context)
 
+        val localUnread = container.database.conversationDao()
+            .getUnreadConversations()
+            .filterNot { it.isMuted && isStillMuted(it.mutedUntil) }
+
         var totalMessages = backendTotalMessages
         var unreadConvCount = backendUnreadConversations
         var summaryLines: List<String> = emptyList()
         var latestPreview = ""
         var latestMillis = System.currentTimeMillis()
 
-        if (useBackendFetchIfMissing || totalMessages == null || unreadConvCount == null) {
+        val needsBackendFetch = useBackendFetchIfMissing ||
+            totalMessages == null ||
+            unreadConvCount == null ||
+            (unreadConvCount > localUnread.size)
+
+        if (needsBackendFetch) {
             val remote = runCatching { container.api.getUnreadSummary() }.getOrNull()
             if (remote != null) {
                 totalMessages = remote.totalUnreadMessages
@@ -479,21 +572,17 @@ object ChatNotificationManager {
                     "${c.title}: ${c.lastMessageBody}"
                 }.orEmpty()
                 remote.conversations.firstOrNull()?.lastMessageAt?.let { iso ->
-                    val parsed = com.zovial.goscrap.core.util.PbHelpers.parseTimestampMillis(iso)
+                    val parsed = PbHelpers.parseTimestampMillis(iso)
                     if (parsed > 0L) latestMillis = parsed
                 }
             }
         }
 
-        // Fallback to local Room unread state when offline or missing backend snapshot
-        val localUnread = container.database.conversationDao()
-            .getUnreadConversations()
-            .filterNot { it.isMuted && isStillMuted(it.mutedUntil) }
-
         val finalTotalMessages = totalMessages ?: localUnread.sumOf { it.unreadCount }
         val finalUnreadConvCount = unreadConvCount ?: localUnread.size
+        val activeTrayConversations = countActiveConversationNotifications(context)
 
-        if (finalTotalMessages <= 0 || finalUnreadConvCount <= 0) {
+        if ((finalTotalMessages <= 0 || finalUnreadConvCount <= 0) && activeTrayConversations == 0) {
             nm.cancel(SUMMARY_NOTIFICATION_ID)
             return@withContext
         }
@@ -504,6 +593,12 @@ object ChatNotificationManager {
                 "${conv.peerName}: $prefix${conv.lastMessage}"
             }
             latestPreview = localUnread.firstOrNull()?.let { "${it.peerName}: ${it.lastMessage}" }.orEmpty()
+        }
+
+        if (finalTotalMessages <= 0 || finalUnreadConvCount <= 0) {
+            // Only keep the summary hidden when zero unread conversations remain.
+            nm.cancel(SUMMARY_NOTIFICATION_ID)
+            return@withContext
         }
 
         val summaryText = formatUnreadSummary(finalTotalMessages, finalUnreadConvCount)
@@ -527,10 +622,9 @@ object ChatNotificationManager {
         )
         val dismissPi = buildReceiverPendingIntent(
             context = context,
-            requestCode = SUMMARY_NOTIFICATION_ID + 1,
             action = ACTION_DISMISS_SUMMARY,
             immutable = true,
-            conversationId = "",
+            conversationId = "__summary__",
             conversationTitle = "",
             isGroup = false,
         )
@@ -573,12 +667,23 @@ object ChatNotificationManager {
         backendTotalMessages: Int? = null,
         backendUnreadConversations: Int? = null,
     ) {
-        NotificationManagerCompat.from(context).cancel(notificationIdForConversation(conversationId))
+        NotificationManagerCompat.from(context).cancel(
+            tagForConversation(conversationId),
+            CONVERSATION_NOTIFICATION_ID,
+        )
         refreshGroupSummary(
             context = context,
             backendTotalMessages = backendTotalMessages,
             backendUnreadConversations = backendUnreadConversations,
         )
+    }
+
+    suspend fun onConversationDismissedFromTray(context: Context) {
+        if (countActiveConversationNotifications(context) == 0) {
+            NotificationManagerCompat.from(context).cancel(SUMMARY_NOTIFICATION_ID)
+        } else {
+            refreshGroupSummary(context = context, useBackendFetchIfMissing = false)
+        }
     }
 
     fun showAnnouncementNotification(
@@ -598,6 +703,7 @@ object ChatNotificationManager {
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = Uri.parse("goscrap://announcement/${Uri.encode(stableKey)}")
             if (!requestId.isNullOrBlank()) {
                 putExtra(EXTRA_AGENT_REQUEST_ID, requestId)
                 putExtra("requestId", requestId)
@@ -612,7 +718,7 @@ object ChatNotificationManager {
         }
         val pi = PendingIntent.getActivity(
             context,
-            notifId,
+            0,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -628,7 +734,7 @@ object ChatNotificationManager {
             .setContentIntent(pi)
             .build()
 
-        NotificationManagerCompat.from(context).notify(notifId, notif)
+        NotificationManagerCompat.from(context).notify("announcement:$stableKey", notifId, notif)
     }
 
     suspend fun restoreUnreadNotifications(context: Context) = withContext(Dispatchers.IO) {
@@ -646,7 +752,7 @@ object ChatNotificationManager {
         for (conv in remote.conversations) {
             if (conv.isMuted) continue
             val ts = conv.lastMessageAt?.let {
-                com.zovial.goscrap.core.util.PbHelpers.parseTimestampMillis(it)
+                PbHelpers.parseTimestampMillis(it)
             } ?: System.currentTimeMillis()
             showConversationNotification(
                 context = context,
@@ -674,21 +780,20 @@ object ChatNotificationManager {
 
     private fun isStillMuted(mutedUntilIso: String?): Boolean {
         if (mutedUntilIso.isNullOrBlank()) return true
-        val millis = com.zovial.goscrap.core.util.PbHelpers.parseTimestampMillis(mutedUntilIso)
+        val millis = PbHelpers.parseTimestampMillis(mutedUntilIso)
         return millis > System.currentTimeMillis()
     }
 
     private fun buildOpenChatIntent(context: Context, conversationId: String): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            data = Uri.parse("goscrap://chat/$conversationId")
+            data = Uri.parse("goscrap://chat/${Uri.encode(conversationId)}")
             putExtra(EXTRA_CONVERSATION_ID, conversationId)
             putExtra(EXTRA_NOTIFICATION_TYPE, "CHAT_MESSAGE")
         }
 
     private fun buildReceiverPendingIntent(
         context: Context,
-        requestCode: Int,
         action: String,
         immutable: Boolean,
         conversationId: String,
@@ -697,8 +802,11 @@ object ChatNotificationManager {
         clientMsgId: String? = null,
         replyText: String? = null,
     ): PendingIntent {
+        val uniqueSuffix = if (!clientMsgId.isNullOrBlank()) "/${Uri.encode(clientMsgId)}" else ""
         val intent = Intent(context, NotificationActionReceiver::class.java).apply {
             this.action = action
+            // Distinct URI per (action, conversationId, optional clientMsgId) prevents PendingIntent collisions.
+            data = Uri.parse("goscrap://notif-action/${Uri.encode(action)}/${Uri.encode(conversationId)}$uniqueSuffix")
             putExtra(EXTRA_CONVERSATION_ID, conversationId)
             putExtra(EXTRA_CONVERSATION_TITLE, conversationTitle)
             putExtra(EXTRA_IS_GROUP, isGroup)
@@ -710,7 +818,7 @@ object ChatNotificationManager {
         } else {
             PendingIntent.FLAG_MUTABLE
         }
-        return PendingIntent.getBroadcast(context, requestCode, intent, flags)
+        return PendingIntent.getBroadcast(context, 0, intent, flags)
     }
 
     private fun pushConversationShortcut(
@@ -719,7 +827,6 @@ object ChatNotificationManager {
         conversationId: String,
         title: String,
         icon: IconCompat,
-        isGroup: Boolean,
     ) {
         runCatching {
             val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
@@ -739,7 +846,7 @@ object ChatNotificationManager {
                         .setIcon(icon)
                         .build(),
                 )
-                .setCategories(setOf(if (isGroup) "androidx.shortcut.category.TEXT_SHARE_TARGET" else "androidx.shortcut.category.TEXT_SHARE_TARGET"))
+                .setCategories(setOf("androidx.shortcut.category.TEXT_SHARE_TARGET"))
                 .build()
             ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
         }

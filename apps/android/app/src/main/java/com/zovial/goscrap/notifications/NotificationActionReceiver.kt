@@ -94,8 +94,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
             ChatNotificationManager.ACTION_DISMISS_CONVERSATION -> {
                 if (conversationId.isBlank()) return
-                // Never mark as read on dismiss; only record optional dismissal metadata.
-                enqueueActionWorker(context, NotificationActionWorker.OP_DISMISS, conversationId)
+                val pendingResult = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        // Never mark as read on dismiss; only remove orphaned summary and record dismissal metadata.
+                        ChatNotificationManager.onConversationDismissedFromTray(context)
+                        enqueueActionWorker(context, NotificationActionWorker.OP_DISMISS, conversationId)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
             }
 
             ChatNotificationManager.ACTION_DISMISS_SUMMARY -> {

@@ -40,8 +40,16 @@ class DirectReplyWorker(
         // Ensure local pending message row exists for immediate feedback & idempotency
         val existing = messageDao.findByClientMsgId(clientMsgId)
         if (existing?.serverId != null) {
-            // Already delivered cleanly in a prior attempt
-            ChatNotificationManager.cancelConversationNotification(applicationContext, conversationId)
+            // Already delivered cleanly in a prior attempt; preserve notification with sent history.
+            ChatNotificationManager.showConversationNotification(
+                context = applicationContext,
+                conversationId = conversationId,
+                conversationTitle = conversationTitle,
+                isGroup = isGroup,
+                unreadCount = 0,
+                onlyAlertOnce = true,
+            )
+            ChatNotificationManager.refreshGroupSummary(applicationContext, useBackendFetchIfMissing = true)
             return Result.success()
         }
 
@@ -101,8 +109,20 @@ class DirectReplyWorker(
             container.database.conversationDao().markReadLocally(conversationId)
             runCatching { container.chatRepository.refreshConversations() }
 
-            // Refresh notification with authoritative server totals and clear sending state
-            ChatNotificationManager.cancelConversationNotification(applicationContext, conversationId)
+            // Preserve the conversation notification and display the sent reply in MessagingStyle history.
+            ChatNotificationManager.showConversationNotification(
+                context = applicationContext,
+                conversationId = conversationId,
+                conversationTitle = conversationTitle,
+                isGroup = isGroup,
+                unreadCount = 0,
+                latestTimestampMillis = com.zovial.goscrap.core.util.PbHelpers.parseTimestampMillis(sent.createdAt),
+                onlyAlertOnce = true,
+            )
+            ChatNotificationManager.refreshGroupSummary(
+                context = applicationContext,
+                useBackendFetchIfMissing = true,
+            )
             Result.success()
         } catch (err: Throwable) {
             val retryable = err is IOException || (err is HttpException && err.code() >= 500)
