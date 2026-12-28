@@ -21,6 +21,7 @@ import okhttp3.Authenticator
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.concurrent.TimeUnit
@@ -51,32 +52,63 @@ class AppContainer(context: Context) {
             .create(GoScrapApi::class.java)
     }
 
+    private val refreshLock = Any()
+
     private val tokenAuthenticator = Authenticator { _, response ->
         if (response.request.header("X-Refresh-Attempted") != null) return@Authenticator null
-        val refreshToken = sessionStore.fastRefreshToken()
-        if (refreshToken.isBlank()) return@Authenticator null
+        val failedAuthHeader = response.request.header("Authorization")
 
-        val refreshed = runBlocking {
-            runCatching {
-                val auth = refreshApi.refresh(RefreshRequestDto(refreshToken))
-                sessionStore.saveAuth(
-                    token = auth.accessToken,
-                    refreshToken = auth.refreshToken,
-                    role = UserRole.fromApi(auth.user.role),
-                    userId = auth.user.id,
-                    email = auth.user.email,
-                    name = auth.user.fullName,
-                    avatar = auth.user.avatarUrl.orEmpty(),
-                    phone = auth.user.phone.orEmpty(),
-                )
-                auth.accessToken
-            }.getOrNull()
-        } ?: return@Authenticator null
+        synchronized(refreshLock) {
+            // If another concurrent request already refreshed the token, retry immediately with it.
+            val currentToken = sessionStore.fastToken()
+            if (currentToken.isNotBlank() && "Bearer $currentToken" != failedAuthHeader) {
+                return@Authenticator response.request.newBuilder()
+                    .header("Authorization", "Bearer $currentToken")
+                    .header("X-Refresh-Attempted", "1")
+                    .build()
+            }
 
-        response.request.newBuilder()
-            .header("Authorization", "Bearer $refreshed")
-            .header("X-Refresh-Attempted", "1")
-            .build()
+            val refreshToken = sessionStore.fastRefreshToken()
+            if (refreshToken.isBlank()) return@Authenticator null
+
+            val refreshed = runBlocking {
+                runCatching {
+                    val auth = refreshApi.refresh(RefreshRequestDto(refreshToken))
+                    sessionStore.saveAuth(
+                        token = auth.accessToken,
+                        refreshToken = auth.refreshToken,
+                        role = UserRole.fromApi(auth.user.role),
+                        userId = auth.user.id,
+                        goScrapId = auth.user.goScrapId,
+                        email = auth.user.email,
+                        name = auth.user.fullName,
+                        avatar = auth.user.avatarUrl.orEmpty(),
+                        phone = auth.user.phone.orEmpty(),
+                        showOnlineStatus = auth.user.showOnlineStatus,
+                        showLastSeen = auth.user.showLastSeen,
+                        notificationsEnabled = auth.user.notificationsEnabled,
+                    )
+                    auth.accessToken
+                }.getOrElse { err ->
+                    // Clear stale session & chat cache only on definitive auth rejection (401/403),
+                    // such as a revoked session, deleted user, or database reset.
+                    if (err is HttpException && (err.code() == 401 || err.code() == 403)) {
+                        runCatching {
+                            socketClient.disconnect()
+                            database.conversationDao().clear()
+                            database.messageDao().clear()
+                            sessionStore.clearAuth()
+                        }
+                    }
+                    null
+                }
+            } ?: return@Authenticator null
+
+            response.request.newBuilder()
+                .header("Authorization", "Bearer $refreshed")
+                .header("X-Refresh-Attempted", "1")
+                .build()
+        }
     }
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
