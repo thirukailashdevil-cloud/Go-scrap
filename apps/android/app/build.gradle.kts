@@ -17,6 +17,12 @@ android {
         versionCode = 7
         versionName = "1.0.6"
 
+        ndk {
+            // Exclude emulator-only x86/x86_64 WebRTC binaries to keep APK under 50 MB
+            // while supporting all 64-bit and 32-bit physical Android phones.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
         buildConfigField("String", "API_BASE_URL", "\"https://go-scrap.onrender.com/api/v1/\"")
         buildConfigField("String", "SOCKET_URL", "\"https://go-scrap.onrender.com\"")
         buildConfigField("String", "POCKETBASE_BASE_URL", "\"https://zovial.in/hcgi/platform/\"")
