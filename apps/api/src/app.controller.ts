@@ -61,7 +61,7 @@ export class AppController {
     );
     const configuredUrl = this.config.get<string>(
       'ANDROID_APK_URL',
-      'https://scyqsltjogmpmdqvsnrr.supabase.co/storage/v1/object/public/goscrap-uploads/releases/GoScrap-online.apk',
+      'https://fboqcdfgvhsgwplrxzhz.supabase.co/storage/v1/object/public/goscrap-uploads/releases/GoScrap-online.apk',
     );
     const apkUrl = configuredUrl.startsWith('https://') ? configuredUrl : '';
     const forceUpdate =

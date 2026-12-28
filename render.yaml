@@ -60,7 +60,7 @@ services:
       - key: ANDROID_LATEST_VERSION_NAME
         value: 1.0.5
       - key: ANDROID_APK_URL
-        value: https://scyqsltjogmpmdqvsnrr.supabase.co/storage/v1/object/public/goscrap-uploads/releases/GoScrap-online.apk
+        value: https://fboqcdfgvhsgwplrxzhz.supabase.co/storage/v1/object/public/goscrap-uploads/releases/GoScrap-online.apk
       - key: ANDROID_FORCE_UPDATE
         value: "false"
       - key: ANDROID_RELEASE_NOTES
