@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OtpPurpose } from '@prisma/client';
+import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEmail,
@@ -10,8 +11,15 @@ import {
   MinLength,
 } from 'class-validator';
 
+const trimLowerEmail = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim().toLowerCase() : value;
+
+const trimString = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
+
 export class RegisterDto {
   @ApiProperty({ example: 'customer@example.com' })
+  @Transform(trimLowerEmail)
   @IsEmail()
   email: string;
 
@@ -84,6 +92,7 @@ export class RegisterDto {
 
 export class LoginDto {
   @ApiProperty({ example: 'customer@goscrap.in or GS-100001' })
+  @Transform(trimString)
   @IsString()
   @MinLength(3)
   email: string;
@@ -153,6 +162,7 @@ export class AdminLoginDto {
 
 export class SendOtpDto {
   @ApiProperty({ example: 'customer@example.com' })
+  @Transform(trimLowerEmail)
   @IsEmail()
   email: string;
 
@@ -186,10 +196,12 @@ export class SendOtpDto {
 
 export class VerifyOtpDto {
   @ApiProperty({ example: 'customer@example.com' })
+  @Transform(trimLowerEmail)
   @IsEmail()
   email: string;
 
   @ApiProperty({ example: '123456' })
+  @Transform(trimString)
   @IsString()
   @Matches(/^\d{6}$/, { message: 'OTP must be a 6-digit numeric code' })
   otp: string;
@@ -321,16 +333,19 @@ export class UpdateFcmTokenDto {
 
 export class ForgotPasswordDto {
   @ApiProperty({ example: 'user@example.com' })
+  @Transform(trimLowerEmail)
   @IsEmail()
   email: string;
 }
 
 export class ResetPasswordDto {
   @ApiProperty({ example: 'user@example.com' })
+  @Transform(trimLowerEmail)
   @IsEmail()
   email: string;
 
   @ApiProperty({ example: '123456' })
+  @Transform(trimString)
   @IsString()
   @Matches(/^\d{6}$/, { message: 'Reset code must be a 6-digit numeric code' })
   code: string;

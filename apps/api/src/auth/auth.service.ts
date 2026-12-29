@@ -44,6 +44,35 @@ function hashToken(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
 }
 
+export function normalizeEmail(raw: string): string {
+  return (raw || '').trim().toLowerCase();
+}
+
+const ALREADY_REGISTERED_MSG =
+  'This email address is already registered. Please log in to your existing account.';
+
+function authError(
+  status: HttpStatus,
+  code: string,
+  message: string,
+): HttpException {
+  const payload = { statusCode: status, code, message };
+  switch (status) {
+    case HttpStatus.BAD_REQUEST:
+      return new BadRequestException(payload);
+    case HttpStatus.UNAUTHORIZED:
+      return new UnauthorizedException(payload);
+    case HttpStatus.FORBIDDEN:
+      return new ForbiddenException(payload);
+    case HttpStatus.NOT_FOUND:
+      return new NotFoundException(payload);
+    case HttpStatus.CONFLICT:
+      return new ConflictException(payload);
+    default:
+      return new HttpException(payload, status);
+  }
+}
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -86,8 +115,34 @@ export class AuthService {
     return timingSafeEqual(a, b);
   }
 
+  private async findUserByEmailInsensitive(
+    client: any,
+    rawEmail: string,
+  ): Promise<User | null> {
+    const email = normalizeEmail(rawEmail);
+    if (!email) return null;
+    const exact = await client.user.findUnique({ where: { email } });
+    if (exact) return exact;
+    if (typeof client.user.findFirst === 'function') {
+      return client.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+      });
+    }
+    return null;
+  }
+
+  private async findLatestAgentRequest(client: any, rawEmail: string) {
+    const email = normalizeEmail(rawEmail);
+    if (!client.agentRegistrationRequest?.findFirst) return null;
+    return client.agentRegistrationRequest.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' } },
+      orderBy: { submittedAt: 'desc' },
+      select: { status: true },
+    });
+  }
+
   async sendOtp(dto: SendOtpDto, requestIp?: string) {
-    const email = dto.email.trim().toLowerCase();
+    const email = normalizeEmail(dto.email);
     const purpose = dto.purpose;
     const expiryMinutesRaw = this.config.get<string>('OTP_EXPIRY_MINUTES', '').trim();
     const parsedMinutes = Number(expiryMinutesRaw);
@@ -113,10 +168,10 @@ export class AuthService {
     const now = new Date();
     const windowStart = new Date(now.getTime() - 15 * 60 * 1000);
 
-    // Email rate limit (max 5 per 15 min) & IP rate limit (max 15 per 15 min)
+    // Rate limit per (email, purpose) so a newly registered customer can immediately sign out and request a LOGIN OTP.
     const [recentEmailCount, recentIpCount, latestOtp] = await Promise.all([
       this.prisma.emailOtp.count({
-        where: { email, createdAt: { gte: windowStart } },
+        where: { email, purpose, createdAt: { gte: windowStart } },
       }),
       requestIp
         ? this.prisma.emailOtp.count({
@@ -130,15 +185,17 @@ export class AuthService {
     ]);
 
     if (recentEmailCount >= 5) {
-      throw new HttpException(
-        'Too many OTP requests for this email. Please try again in 15 minutes.',
+      throw authError(
         HttpStatus.TOO_MANY_REQUESTS,
+        'OTP_RATE_LIMITED',
+        'Too many OTP requests for this email. Please try again in 15 minutes.',
       );
     }
     if (requestIp && recentIpCount >= 15) {
-      throw new HttpException(
-        'Too many OTP requests from this network. Please wait before trying again.',
+      throw authError(
         HttpStatus.TOO_MANY_REQUESTS,
+        'OTP_RATE_LIMITED',
+        'Too many OTP requests from this network. Please wait before trying again.',
       );
     }
     if (latestOtp && cooldownSeconds > 0) {
@@ -147,9 +204,10 @@ export class AuthService {
       );
       if (elapsedSec < cooldownSeconds) {
         const waitSec = cooldownSeconds - elapsedSec;
-        throw new HttpException(
-          `Please wait ${waitSec}s before requesting a new verification code.`,
+        throw authError(
           HttpStatus.TOO_MANY_REQUESTS,
+          'OTP_RATE_LIMITED',
+          `Please wait ${waitSec}s before requesting a new verification code.`,
         );
       }
     }
@@ -167,20 +225,29 @@ export class AuthService {
       purpose === OtpPurpose.REGISTER ||
       purpose === OtpPurpose.AGENT_REGISTER
     ) {
-      const existing = await this.prisma.user.findUnique({ where: { email } });
+      const existing = await this.findUserByEmailInsensitive(this.prisma, email);
       if (existing) {
-        throw new ConflictException('Email is already registered');
+        throw authError(
+          HttpStatus.CONFLICT,
+          'EMAIL_ALREADY_REGISTERED',
+          ALREADY_REGISTERED_MSG,
+        );
       }
       const pendingAgent = (
         this.prisma as any
       ).agentRegistrationRequest?.findFirst
         ? await this.prisma.agentRegistrationRequest.findFirst({
-            where: { email, status: 'PENDING' },
+            where: {
+              email: { equals: email, mode: 'insensitive' },
+              status: { in: ['PENDING', 'SUBMITTED', 'UNDER_REVIEW'] },
+            },
             select: { id: true },
           })
         : null;
       if (pendingAgent) {
-        throw new ConflictException(
+        throw authError(
+          HttpStatus.CONFLICT,
+          'AGENT_PENDING_APPROVAL',
           'An Agent registration request for this email is already pending Admin approval',
         );
       }
@@ -207,31 +274,45 @@ export class AuthService {
         );
       }
     } else {
-      const existing = await this.prisma.user.findUnique({ where: { email } });
+      const existing = await this.findUserByEmailInsensitive(this.prisma, email);
       if (!existing) {
-        const pendingOrRejected = (
-          this.prisma as any
-        ).agentRegistrationRequest?.findFirst
-          ? await this.prisma.agentRegistrationRequest.findFirst({
-              where: { email },
-              orderBy: { submittedAt: 'desc' },
-              select: { status: true },
-            })
-          : null;
-        if (pendingOrRejected?.status === 'PENDING') {
-          throw new ForbiddenException(
+        const pendingOrRejected = await this.findLatestAgentRequest(this.prisma, email);
+        if (
+          pendingOrRejected?.status === 'PENDING' ||
+          pendingOrRejected?.status === 'SUBMITTED' ||
+          pendingOrRejected?.status === 'UNDER_REVIEW'
+        ) {
+          throw authError(
+            HttpStatus.FORBIDDEN,
+            'AGENT_PENDING_APPROVAL',
             'Your Agent registration is awaiting Admin approval.',
           );
         }
+        if (pendingOrRejected?.status === 'NEEDS_CORRECTION') {
+          throw authError(
+            HttpStatus.FORBIDDEN,
+            'AGENT_NEEDS_CORRECTION',
+            'Your Agent registration needs corrections before approval.',
+          );
+        }
         if (pendingOrRejected?.status === 'REJECTED') {
-          throw new ForbiddenException(
+          throw authError(
+            HttpStatus.FORBIDDEN,
+            'AGENT_REJECTED',
             'Your Agent registration request was not approved. Please contact the administrator.',
           );
         }
+        throw authError(
+          HttpStatus.NOT_FOUND,
+          'ACCOUNT_NOT_FOUND',
+          'No GoScrap account found for this email. Please create an account first.',
+        );
       }
-      if (!existing || !existing.isActive) {
-        throw new NotFoundException(
-          'No active GoScrap account found for this email. Please register first.',
+      if (!existing.isActive) {
+        throw authError(
+          HttpStatus.FORBIDDEN,
+          'ACCOUNT_SUSPENDED',
+          'Your account has been suspended. Please contact GoScrap Support.',
         );
       }
       recipientName = existing.fullName;
@@ -295,7 +376,7 @@ export class AuthService {
   }
 
   async verifyOtp(dto: VerifyOtpDto) {
-    const email = dto.email.trim().toLowerCase();
+    const email = normalizeEmail(dto.email);
     const purpose = dto.purpose;
     const now = new Date();
 
@@ -305,19 +386,24 @@ export class AuthService {
     });
 
     if (!record) {
-      throw new BadRequestException(
+      throw authError(
+        HttpStatus.BAD_REQUEST,
+        'OTP_NOT_FOUND',
         'No active verification code found. Please request a new OTP.',
       );
     }
     if (record.expiresAt.getTime() <= now.getTime()) {
-      throw new BadRequestException(
+      throw authError(
+        HttpStatus.BAD_REQUEST,
+        'OTP_EXPIRED',
         'Verification code has expired. Please request a new OTP.',
       );
     }
     if (record.attempts >= record.maxAttempts) {
-      throw new HttpException(
-        'Maximum verification attempts exceeded. Please request a new OTP.',
+      throw authError(
         HttpStatus.TOO_MANY_REQUESTS,
+        'OTP_RATE_LIMITED',
+        'Maximum verification attempts exceeded. Please request a new OTP.',
       );
     }
 
@@ -329,11 +415,15 @@ export class AuthService {
       });
       const remaining = Math.max(0, updated.maxAttempts - updated.attempts);
       if (remaining === 0) {
-        throw new UnauthorizedException(
+        throw authError(
+          HttpStatus.UNAUTHORIZED,
+          'OTP_RATE_LIMITED',
           'Too many incorrect attempts. Please request a new OTP.',
         );
       }
-      throw new UnauthorizedException(
+      throw authError(
+        HttpStatus.UNAUTHORIZED,
+        'OTP_INVALID',
         `Incorrect verification code. ${remaining} attempt(s) remaining.`,
       );
     }
@@ -398,18 +488,27 @@ export class AuthService {
       }
 
       if (purpose === OtpPurpose.REGISTER) {
-        const existing = await tx.user.findUnique({ where: { email } });
+        const existing = await this.findUserByEmailInsensitive(tx, email);
         if (existing) {
-          throw new ConflictException('Email is already registered');
+          throw authError(
+            HttpStatus.CONFLICT,
+            'EMAIL_ALREADY_REGISTERED',
+            ALREADY_REGISTERED_MSG,
+          );
         }
         const pendingAgent = (tx as any).agentRegistrationRequest?.findFirst
           ? await tx.agentRegistrationRequest.findFirst({
-              where: { email, status: 'PENDING' },
+              where: {
+                email: { equals: email, mode: 'insensitive' },
+                status: { in: ['PENDING', 'SUBMITTED', 'UNDER_REVIEW'] },
+              },
               select: { id: true },
             })
           : null;
         if (pendingAgent) {
-          throw new ConflictException(
+          throw authError(
+            HttpStatus.CONFLICT,
+            'AGENT_PENDING_APPROVAL',
             'An Agent registration request for this email is already pending Admin approval',
           );
         }
@@ -439,13 +538,25 @@ export class AuthService {
         });
       }
 
-      const existing = await tx.user.findUnique({ where: { email } });
-      if (!existing || !existing.isActive) {
-        throw new UnauthorizedException('Account not found or inactive');
+      const existing = await this.findUserByEmailInsensitive(tx, email);
+      if (!existing) {
+        throw authError(
+          HttpStatus.NOT_FOUND,
+          'ACCOUNT_NOT_FOUND',
+          'No GoScrap account found for this email. Please create an account first.',
+        );
+      }
+      if (!existing.isActive) {
+        throw authError(
+          HttpStatus.FORBIDDEN,
+          'ACCOUNT_SUSPENDED',
+          'Your account has been suspended. Please contact GoScrap Support.',
+        );
       }
       return tx.user.update({
         where: { id: existing.id },
         data: {
+          email,
           isEmailVerified: true,
           isOnline: true,
           lastSeenAt: now,
@@ -504,7 +615,7 @@ export class AuthService {
 
     const cleanedPhone = dto.phone?.trim() || null;
     const [existingUser, existingPhone, pendingAgent] = await Promise.all([
-      this.prisma.user.findUnique({ where: { email } }),
+      this.findUserByEmailInsensitive(this.prisma, email),
       cleanedPhone && (this.prisma.user as any).findFirst
         ? this.prisma.user.findFirst({
             where: { phone: cleanedPhone },
@@ -513,20 +624,33 @@ export class AuthService {
         : Promise.resolve(null),
       (this.prisma as any).agentRegistrationRequest?.findFirst
         ? this.prisma.agentRegistrationRequest.findFirst({
-            where: { email, status: 'PENDING' },
+            where: {
+              email: { equals: email, mode: 'insensitive' },
+              status: { in: ['PENDING', 'SUBMITTED', 'UNDER_REVIEW'] },
+            },
             select: { id: true },
           })
         : Promise.resolve(null),
     ]);
 
     if (existingUser) {
-      throw new ConflictException('Email is already registered');
+      throw authError(
+        HttpStatus.CONFLICT,
+        'EMAIL_ALREADY_REGISTERED',
+        ALREADY_REGISTERED_MSG,
+      );
     }
     if (existingPhone) {
-      throw new ConflictException('Mobile number is already registered');
+      throw authError(
+        HttpStatus.CONFLICT,
+        'PHONE_ALREADY_REGISTERED',
+        'Mobile number is already registered',
+      );
     }
     if (pendingAgent) {
-      throw new ConflictException(
+      throw authError(
+        HttpStatus.CONFLICT,
+        'AGENT_PENDING_APPROVAL',
         'An Agent registration request for this email is already pending Admin approval',
       );
     }
@@ -579,45 +703,76 @@ export class AuthService {
   async login(dto: LoginDto) {
     const rawIdentifier = dto.email.trim();
     const isGoScrapId = /^GS-\d+$/i.test(rawIdentifier);
-    const email = rawIdentifier.toLowerCase();
+    const email = normalizeEmail(rawIdentifier);
     const user = isGoScrapId
       ? await this.prisma.user.findUnique({
           where: { goScrapId: rawIdentifier.toUpperCase() },
         })
-      : await this.prisma.user.findUnique({ where: { email } });
+      : await this.findUserByEmailInsensitive(this.prisma, email);
     if (!user && !isGoScrapId) {
-      const pendingOrRejected = (
-        this.prisma as any
-      ).agentRegistrationRequest?.findFirst
-        ? await this.prisma.agentRegistrationRequest.findFirst({
-            where: { email },
-            orderBy: { submittedAt: 'desc' },
-            select: { status: true },
-          })
-        : null;
-      if (pendingOrRejected?.status === 'PENDING') {
-        throw new ForbiddenException(
+      const pendingOrRejected = await this.findLatestAgentRequest(this.prisma, email);
+      if (
+        pendingOrRejected?.status === 'PENDING' ||
+        pendingOrRejected?.status === 'SUBMITTED' ||
+        pendingOrRejected?.status === 'UNDER_REVIEW'
+      ) {
+        throw authError(
+          HttpStatus.FORBIDDEN,
+          'AGENT_PENDING_APPROVAL',
           'Your Agent registration is awaiting Admin approval.',
         );
       }
+      if (pendingOrRejected?.status === 'NEEDS_CORRECTION') {
+        throw authError(
+          HttpStatus.FORBIDDEN,
+          'AGENT_NEEDS_CORRECTION',
+          'Your Agent registration needs corrections before approval.',
+        );
+      }
       if (pendingOrRejected?.status === 'REJECTED') {
-        throw new ForbiddenException(
+        throw authError(
+          HttpStatus.FORBIDDEN,
+          'AGENT_REJECTED',
           'Your Agent registration request was not approved. Please contact the administrator.',
         );
       }
     }
 
-    if (!user || !user.isActive || !user.passwordHash) {
-      throw new UnauthorizedException('Invalid email or password');
+    if (!user) {
+      throw authError(
+        HttpStatus.UNAUTHORIZED,
+        'INVALID_CREDENTIALS',
+        'Invalid email or password',
+      );
+    }
+    if (!user.isActive) {
+      throw authError(
+        HttpStatus.FORBIDDEN,
+        'ACCOUNT_SUSPENDED',
+        'Your account has been suspended. Please contact GoScrap Support.',
+      );
+    }
+    if (!user.passwordHash) {
+      throw authError(
+        HttpStatus.UNAUTHORIZED,
+        'INVALID_CREDENTIALS',
+        'This account uses Email OTP sign-in. Please sign in with Email OTP or reset your password.',
+      );
     }
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
     if (!valid) {
-      throw new UnauthorizedException('Invalid email or password');
+      throw authError(
+        HttpStatus.UNAUTHORIZED,
+        'INVALID_CREDENTIALS',
+        'Invalid email or password',
+      );
     }
 
     if (this.isRegistrationOtpRequired() && !user.isEmailVerified) {
-      throw new ForbiddenException(
+      throw authError(
+        HttpStatus.FORBIDDEN,
+        'EMAIL_NOT_VERIFIED',
         'Please verify your email OTP before signing in.',
       );
     }
@@ -722,8 +877,8 @@ export class AuthService {
   }
 
   async forgotPassword(rawEmail: string) {
-    const email = (rawEmail || '').trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({ where: { email } });
+    const email = normalizeEmail(rawEmail);
+    const user = await this.findUserByEmailInsensitive(this.prisma, email);
     // Always return a generic OK message to avoid leaking account existence.
     if (!user || !user.isActive) {
       return {

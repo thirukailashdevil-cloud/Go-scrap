@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 LaunchedEffect(currentRoute) {
-                    if (currentRoute in setOf(Routes.LOGIN, Routes.REGISTER, Routes.ADMIN_AUTH)) {
+                    if (currentRoute in setOf(Routes.LOGIN, Routes.REGISTER, Routes.REGISTER_CUSTOMER, Routes.REGISTER_AGENT, Routes.ADMIN_AUTH)) {
                         authViewModel.clearError()
                     }
                 }
@@ -436,7 +436,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(Routes.REGISTER_CUSTOMER) {
-                            LaunchedEffect(Unit) { authViewModel.setRegistrationRole("CUSTOMER") }
+                            LaunchedEffect(Unit) {
+                                authViewModel.resetRegisterState()
+                                authViewModel.setRegistrationRole("CUSTOMER")
+                            }
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
@@ -460,6 +463,12 @@ class MainActivity : ComponentActivity() {
                                 onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
+                                onGoToLoginWithEmail = { existingEmail ->
+                                    authViewModel.goToLoginWithEmail(existingEmail)
+                                    navController.navigate(Routes.LOGIN) {
+                                        popUpTo(Routes.LOGIN) { inclusive = true }
+                                    }
+                                },
                                 onBackToLogin = {
                                     authViewModel.resetRegisterState()
                                     navController.popBackStack()
@@ -469,7 +478,10 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(Routes.REGISTER_AGENT) {
-                            LaunchedEffect(Unit) { authViewModel.setRegistrationRole("PICKUP_AGENT") }
+                            LaunchedEffect(Unit) {
+                                authViewModel.resetRegisterState()
+                                authViewModel.setRegistrationRole("PICKUP_AGENT")
+                            }
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
@@ -493,6 +505,12 @@ class MainActivity : ComponentActivity() {
                                 onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
+                                onGoToLoginWithEmail = { existingEmail ->
+                                    authViewModel.goToLoginWithEmail(existingEmail)
+                                    navController.navigate(Routes.LOGIN) {
+                                        popUpTo(Routes.LOGIN) { inclusive = true }
+                                    }
+                                },
                                 onBackToLogin = {
                                     authViewModel.resetRegisterState()
                                     navController.popBackStack()
@@ -525,6 +543,12 @@ class MainActivity : ComponentActivity() {
                                 onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
+                                onGoToLoginWithEmail = { existingEmail ->
+                                    authViewModel.goToLoginWithEmail(existingEmail)
+                                    navController.navigate(Routes.LOGIN) {
+                                        popUpTo(Routes.LOGIN) { inclusive = true }
+                                    }
+                                },
                                 onBackToLogin = {
                                     authViewModel.resetRegisterState()
                                     navController.popBackStack()

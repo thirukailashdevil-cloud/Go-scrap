@@ -116,21 +116,26 @@ export class EmailService {
   }
 
   async sendOtpEmail(params: SendOtpEmailParams): Promise<void> {
+    const isLogin = params.purpose === 'LOGIN';
     const actionLabel =
       params.purpose === 'AGENT_REGISTER'
         ? 'Pickup Agent registration'
         : params.purpose === 'REGISTER'
           ? 'Customer registration'
           : 'account sign-in';
+    const introText = isLogin
+      ? 'We received a sign-in request for your GoScrap account.'
+      : `Welcome to GoScrap! Thank you for registering with us for your ${actionLabel}.`;
     const greeting = params.recipientName?.trim()
       ? `Hello ${params.recipientName.trim()},`
       : 'Hello,';
-    const subject = 'GoScrap – Your Email Verification Code';
+    const subject = isLogin
+      ? 'GoScrap – Your Sign-In OTP Code'
+      : 'GoScrap – Your Email Verification Code';
     const text = [
       greeting,
       '',
-      'Welcome to GoScrap!',
-      `Thank you for registering with us for your ${actionLabel}.`,
+      introText,
       '',
       'Your email verification code is:',
       params.otp,
@@ -155,9 +160,9 @@ export class EmailService {
     <tr>
       <td style="padding:24px;">
         <p style="margin:0 0 4px 0;font-size:12px;font-weight:700;letter-spacing:1.2px;color:#15803d;text-transform:uppercase;">GO SCRAP</p>
-        <h2 style="margin:0 0 16px 0;font-size:20px;line-height:1.3;color:#111827;">Email Verification Code</h2>
+        <h2 style="margin:0 0 16px 0;font-size:20px;line-height:1.3;color:#111827;">${isLogin ? 'Sign-In Verification Code' : 'Email Verification Code'}</h2>
         <p style="margin:0 0 10px 0;font-size:15px;line-height:1.5;color:#1f2937;">${greeting}</p>
-        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.5;color:#374151;">Welcome to GoScrap! Thank you for registering with us for your ${actionLabel}.</p>
+        <p style="margin:0 0 14px 0;font-size:15px;line-height:1.5;color:#374151;">${introText}</p>
         <p style="margin:0 0 8px 0;font-size:14px;color:#374151;">Your email verification code is:</p>
         <div style="margin:14px 0 18px 0;padding:16px;background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;text-align:center;">
           <span style="font-size:32px;font-weight:700;letter-spacing:8px;color:#166534;">${params.otp}</span>

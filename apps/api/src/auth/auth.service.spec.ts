@@ -53,7 +53,13 @@ describe('AuthService (Email OTP & Session Security)', () => {
         purpose: OtpPurpose.REGISTER,
         fullName: 'Customer A',
       }),
-    ).rejects.toThrow(ConflictException);
+    ).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'This email address is already registered. Please log in to your existing account.',
+      }),
+    });
     expect(emailService.sendOtpEmail).not.toHaveBeenCalled();
   });
 
@@ -228,7 +234,222 @@ describe('AuthService (Email OTP & Session Security)', () => {
         otp: '123456',
         purpose: OtpPurpose.LOGIN,
       }),
-    ).rejects.toThrow(BadRequestException);
+    ).rejects.toMatchObject({
+      status: 400,
+      response: expect.objectContaining({ code: 'OTP_EXPIRED' }),
+    });
+  });
+
+  it('recognizes existing customer across logout, restart, and mixed-case email without creating duplicates', async () => {
+    const users: any[] = [];
+    const otps: any[] = [];
+    let lastSentOtp = '';
+    const refreshTokens: any[] = [];
+
+    const findUserByWhere = (where: any) => {
+      if (where?.id) return users.find((u) => u.id === where.id) ?? null;
+      if (where?.email && typeof where.email === 'string') {
+        return users.find((u) => u.email === where.email) ?? null;
+      }
+      if (where?.email?.equals) {
+        return (
+          users.find(
+            (u) => u.email.toLowerCase() === where.email.equals.toLowerCase(),
+          ) ?? null
+        );
+      }
+      return null;
+    };
+
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn(async ({ where }: any) => findUserByWhere(where)),
+        findFirst: jest.fn(async ({ where }: any) => findUserByWhere(where)),
+        create: jest.fn(async ({ data }: any) => {
+          const u = {
+            id: `user-${users.length + 1}`,
+            goScrapId: `GS-10000${users.length + 1}`,
+            isActive: true,
+            showOnlineStatus: true,
+            showLastSeen: true,
+            notificationsEnabled: true,
+            avatarUrl: null,
+            createdAt: new Date(),
+            ...data,
+          };
+          users.push(u);
+          return u;
+        }),
+        update: jest.fn(async ({ where, data }: any) => {
+          const u = findUserByWhere(where);
+          Object.assign(u, data);
+          return u;
+        }),
+      },
+      emailOtp: {
+        count: jest.fn(async ({ where }: any) =>
+          otps.filter(
+            (o) =>
+              o.email === where.email &&
+              (!where.purpose || o.purpose === where.purpose) &&
+              o.createdAt >= where.createdAt.gte,
+          ).length,
+        ),
+        findFirst: jest.fn(async ({ where }: any) => {
+          const matched = otps
+            .filter(
+              (o) =>
+                o.email === where.email &&
+                o.purpose === where.purpose &&
+                (where.usedAt === undefined || o.usedAt === where.usedAt),
+            )
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          return matched[0] ?? null;
+        }),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          let count = 0;
+          for (const o of otps) {
+            const idOk = !where.id || o.id === where.id;
+            const emailOk = !where.email || o.email === where.email;
+            const purpOk = !where.purpose || o.purpose === where.purpose;
+            const unusedOk = where.usedAt !== null || o.usedAt === null;
+            const expOk = !where.expiresAt?.gt || o.expiresAt > where.expiresAt.gt;
+            if (idOk && emailOk && purpOk && unusedOk && expOk) {
+              Object.assign(o, data);
+              count++;
+            }
+          }
+          return { count };
+        }),
+        create: jest.fn(async ({ data }: any) => {
+          const row = {
+            id: `otp-${otps.length + 1}`,
+            attempts: 0,
+            usedAt: null,
+            createdAt: new Date(),
+            ...data,
+          };
+          otps.push(row);
+          return row;
+        }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        delete: jest.fn().mockResolvedValue({}),
+        update: jest.fn(async ({ where, data }: any) => {
+          const o = otps.find((x) => x.id === where.id);
+          if (data.attempts?.increment) o.attempts += data.attempts.increment;
+          return o;
+        }),
+      },
+      agentRegistrationRequest: {
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      userDevice: {
+        upsert: jest.fn().mockResolvedValue({ id: 'dev-1' }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      refreshToken: {
+        create: jest.fn(async ({ data }: any) => {
+          refreshTokens.push(data);
+          return data;
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      $transaction: jest.fn(async (cb: any) => cb(prisma)),
+    };
+
+    const emailService = {
+      sendOtpEmail: jest.fn(async (p: any) => {
+        lastSentOtp = p.otp;
+      }),
+    } as unknown as EmailService;
+
+    const service = new AuthService(
+      prisma,
+      makeJwt(),
+      makeConfig({ JWT_ACCESS_SECRET: 'test-secret', OTP_RESEND_COOLDOWN_SECONDS: '0' }),
+      emailService,
+      storage,
+    );
+
+    // TEST 1 & TEST 4: Register with mixed case email
+    await service.sendOtp({
+      email: '  Customer@Gmail.com  ',
+      purpose: OtpPurpose.REGISTER,
+      fullName: 'Priya Customer',
+    });
+    const regOut: any = await service.verifyOtp({
+      email: 'Customer@Gmail.com',
+      otp: lastSentOtp,
+      purpose: OtpPurpose.REGISTER,
+    });
+    expect(users).toHaveLength(1);
+    expect(regOut.user.email).toBe('customer@gmail.com');
+    const originalUserId = regOut.user.id;
+
+    // Sign out must NOT delete or deactivate user or clear email verification
+    await service.logout(originalUserId);
+    expect(users).toHaveLength(1);
+    expect(users[0].isActive).toBe(true);
+    expect(users[0].isEmailVerified).toBe(true);
+
+    // TEST 3: Duplicate registration blocked with structured code
+    await expect(
+      service.sendOtp({
+        email: 'customer@gmail.com',
+        purpose: OtpPurpose.REGISTER,
+        fullName: 'Priya Again',
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({
+        code: 'EMAIL_ALREADY_REGISTERED',
+        message: 'This email address is already registered. Please log in to your existing account.',
+      }),
+    });
+
+    // TEST 2 & TEST 4: Repeated login with lowercase email recognizes SAME user
+    await service.sendOtp({ email: 'customer@gmail.com', purpose: OtpPurpose.LOGIN });
+    const loginOtp = lastSentOtp;
+    const loginOut: any = await service.verifyOtp({
+      email: 'CUSTOMER@gmail.com',
+      otp: loginOtp,
+      purpose: OtpPurpose.LOGIN,
+    });
+    expect(loginOut.user.id).toBe(originalUserId);
+    expect(users).toHaveLength(1);
+
+    // TEST 5: Reused OTP must fail with OTP_NOT_FOUND
+    await expect(
+      service.verifyOtp({
+        email: 'customer@gmail.com',
+        otp: loginOtp,
+        purpose: OtpPurpose.LOGIN,
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: expect.objectContaining({ code: 'OTP_NOT_FOUND' }),
+    });
+
+    // Legacy mixed-case row in DB should still be matched on LOGIN and normalized
+    users[0].email = 'Customer@Gmail.com';
+    await service.sendOtp({ email: 'customer@gmail.com', purpose: OtpPurpose.LOGIN });
+    const legacyLogin: any = await service.verifyOtp({
+      email: 'customer@gmail.com',
+      otp: lastSentOtp,
+      purpose: OtpPurpose.LOGIN,
+    });
+    expect(legacyLogin.user.id).toBe(originalUserId);
+    expect(users[0].email).toBe('customer@gmail.com');
+
+    // Suspended account returns ACCOUNT_SUSPENDED (403), NEVER tells customer to register again
+    users[0].isActive = false;
+    await expect(
+      service.sendOtp({ email: 'customer@gmail.com', purpose: OtpPurpose.LOGIN }),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({ code: 'ACCOUNT_SUSPENDED' }),
+    });
   });
 
   it('allows only ADMIN accounts via adminLogin and rejects CUSTOMER / PICKUP_AGENT', async () => {

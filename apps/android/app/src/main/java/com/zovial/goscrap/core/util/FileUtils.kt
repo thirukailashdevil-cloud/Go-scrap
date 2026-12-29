@@ -20,37 +20,47 @@ import java.time.format.DateTimeFormatter
 object PbHelpers {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun parseErrorMessage(error: Throwable, fallback: String = "Request failed"): String {
+    data class ApiErrorInfo(
+        val statusCode: Int,
+        val code: String?,
+        val message: String,
+    )
+
+    fun parseApiError(error: Throwable, fallback: String = "Request failed"): ApiErrorInfo {
         if (error is HttpException) {
+            val statusCode = error.code()
             val raw = error.response()?.errorBody()?.string().orEmpty()
             if (raw.isNotBlank()) {
                 runCatching {
                     val obj = json.parseToJsonElement(raw).jsonObject
+                    val errorCode = (obj["code"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                     val msgEl = obj["message"]
-                    when (msgEl) {
-                        is JsonArray -> {
-                            val joined = msgEl.mapNotNull { (it as? JsonPrimitive)?.content }.joinToString("; ")
-                            if (joined.isNotBlank()) return joined
-                        }
-                        is JsonPrimitive -> {
-                            if (msgEl.content.isNotBlank()) {
-                                val msg = msgEl.content
-                                if (error.code() == 404 && msg.startsWith("Cannot ")) {
-                                    return "Server route missing (${error.code()}: $msg). Please redeploy the backend service."
-                                }
-                                return msg
-                            }
-                        }
-                        else -> Unit
+                    val parsedMessage = when (msgEl) {
+                        is JsonArray -> msgEl.mapNotNull { (it as? JsonPrimitive)?.content }.joinToString("; ")
+                        is JsonPrimitive -> msgEl.content
+                        else -> ""
                     }
-                    val err = obj["error"]?.jsonPrimitive?.content
-                    if (!err.isNullOrBlank()) return err
+                    if (parsedMessage.isNotBlank()) {
+                        val finalMsg = if (statusCode == 404 && parsedMessage.startsWith("Cannot ")) {
+                            "Server route missing ($statusCode: $parsedMessage). Please redeploy the backend service."
+                        } else {
+                            parsedMessage
+                        }
+                        return ApiErrorInfo(statusCode, errorCode, finalMsg)
+                    }
+                    val err = (obj["error"] as? JsonPrimitive)?.content
+                    if (!err.isNullOrBlank()) {
+                        return ApiErrorInfo(statusCode, errorCode, err)
+                    }
                 }
             }
-            return "Server error (${error.code()})"
+            return ApiErrorInfo(statusCode, null, "Server error ($statusCode)")
         }
-        return error.message?.takeIf { it.isNotBlank() } ?: fallback
+        return ApiErrorInfo(0, null, error.message?.takeIf { it.isNotBlank() } ?: fallback)
     }
+
+    fun parseErrorMessage(error: Throwable, fallback: String = "Request failed"): String =
+        parseApiError(error, fallback).message
 
     fun parseTimestampMillis(isoTimestamp: String): Long {
         if (isoTimestamp.isBlank()) return System.currentTimeMillis()

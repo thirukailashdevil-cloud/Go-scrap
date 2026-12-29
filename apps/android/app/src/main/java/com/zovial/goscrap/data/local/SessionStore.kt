@@ -167,6 +167,7 @@ class SessionStore(private val context: Context) {
         address: String = "",
         city: String = "",
     ) {
+        val normalizedEmail = email.trim().lowercase()
         cachedToken.set(token)
         cachedRefreshToken.set(refreshToken)
         context.sessionDataStore.edit { prefs ->
@@ -175,7 +176,7 @@ class SessionStore(private val context: Context) {
             prefs[Keys.ROLE] = role.apiValue
             prefs[Keys.USER_ID] = userId
             if (goScrapId.isNotBlank()) prefs[Keys.GOSCRAP_ID] = goScrapId
-            prefs[Keys.EMAIL] = email
+            prefs[Keys.EMAIL] = normalizedEmail
             prefs[Keys.NAME] = name
             prefs[Keys.AVATAR] = avatar
             prefs[Keys.PHONE] = phone
@@ -193,11 +194,11 @@ class SessionStore(private val context: Context) {
             } else {
                 mutableListOf()
             }
-            list.removeAll { it.email.equals(email, ignoreCase = true) }
+            list.removeAll { it.email.trim().equals(normalizedEmail, ignoreCase = true) }
             list.add(
                 0,
                 SavedAccountEntry(
-                    email = email,
+                    email = normalizedEmail,
                     fullName = name,
                     goScrapId = goScrapId,
                     role = role.apiValue,

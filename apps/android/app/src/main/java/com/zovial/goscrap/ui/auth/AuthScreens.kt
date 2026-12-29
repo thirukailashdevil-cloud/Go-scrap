@@ -756,6 +756,7 @@ fun RegisterScreen(
     onCheckAgentStatus: (email: String) -> Unit,
     onChangeEmail: () -> Unit,
     onBackToLogin: () -> Unit,
+    onGoToLoginWithEmail: (email: String) -> Unit = { onBackToLogin() },
     onClearMessages: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
@@ -1133,6 +1134,24 @@ fun RegisterScreen(
 
             if (state.error != null) {
                 AuthBanner(message = state.error, isError = true)
+                if (state.showLoginCtaFromRegister) {
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { onGoToLoginWithEmail(state.lastRegisterEmail.ifBlank { email }) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EcoDarkGreen,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("LOG IN TO EXISTING ACCOUNT", fontWeight = FontWeight.Bold)
+                    }
+                }
                 Spacer(Modifier.height(12.dp))
             }
             if (state.infoMessage != null) {

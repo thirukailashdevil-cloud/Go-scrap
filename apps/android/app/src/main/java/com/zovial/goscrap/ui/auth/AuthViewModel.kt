@@ -23,7 +23,10 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val isUploadingDoc: Boolean = false,
     val error: String? = null,
+    val errorCode: String? = null,
     val infoMessage: String? = null,
+    val showLoginCtaFromRegister: Boolean = false,
+    val lastRegisterEmail: String = "",
     val otpSentForLogin: Boolean = false,
     val otpSentForRegister: Boolean = false,
     val registrationRole: String = "CUSTOMER",
@@ -166,30 +169,65 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun prepareSwitchEmail(email: String) {
+        val normalized = normalizeEmail(email)
+        cooldownJob?.cancel()
         _uiState.value = _uiState.value.copy(
-            prefillEmail = email,
+            prefillEmail = normalized,
             otpSentForLogin = false,
             otpSentForRegister = false,
+            otpResendSecondsLeft = 0,
             error = null,
-            infoMessage = if (email.isNotBlank()) "Verify OTP to switch to $email" else null,
+            errorCode = null,
+            showLoginCtaFromRegister = false,
+            lastRegisterEmail = "",
+            infoMessage = if (normalized.isNotBlank()) "Verify OTP to sign in to $normalized" else null,
         )
     }
 
+    fun goToLoginWithEmail(email: String) {
+        val normalized = normalizeEmail(email)
+        cooldownJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            prefillEmail = normalized,
+            otpSentForLogin = false,
+            otpSentForRegister = false,
+            otpResendSecondsLeft = 0,
+            agentRequestSubmitted = null,
+            agentStatusResult = null,
+            error = null,
+            errorCode = null,
+            showLoginCtaFromRegister = false,
+            lastRegisterEmail = "",
+            infoMessage = if (normalized.isNotBlank()) "Sign in to your existing account ($normalized)." else null,
+        )
+    }
+
+    private fun normalizeEmail(raw: String): String = raw.trim().lowercase()
+
     private fun isValidEmail(raw: String): Boolean {
-        val cleaned = raw.trim()
+        val cleaned = normalizeEmail(raw)
         return cleaned.isNotBlank() &&
             !cleaned.contains(' ') &&
             Patterns.EMAIL_ADDRESS.matcher(cleaned).matches()
     }
 
     fun sendLoginOtp(email: String) {
-        val cleaned = email.trim()
+        val cleaned = normalizeEmail(email)
         if (!isValidEmail(cleaned)) {
-            _uiState.value = _uiState.value.copy(error = "Enter a valid email address (e.g. name@example.com).")
+            _uiState.value = _uiState.value.copy(
+                error = "Enter a valid email address (e.g. name@example.com).",
+                errorCode = "INVALID_EMAIL",
+            )
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
+            _uiState.value = _uiState.value.copy(
+                isLoading = true,
+                error = null,
+                errorCode = null,
+                infoMessage = null,
+                showLoginCtaFromRegister = false,
+            )
             val isResend = _uiState.value.otpSentForLogin && _uiState.value.pendingEmail.equals(cleaned, ignoreCase = true)
             container.authRepository.sendOtp(
                 email = cleaned,
@@ -206,24 +244,27 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     startCooldown(res.resendCooldownSeconds)
                 }
                 .onFailure { err ->
+                    val apiErr = PbHelpers.parseApiError(err, "Could not send verification code")
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Could not send verification code"),
+                        errorCode = apiErr.code,
+                        error = apiErr.message,
                     )
                 }
         }
     }
 
     fun verifyLoginOtp(email: String, otp: String, onSuccess: (UserRole) -> Unit) {
+        val cleanedEmail = normalizeEmail(email)
         val cleanedOtp = otp.trim()
         if (cleanedOtp.length != 6 || cleanedOtp.any { !it.isDigit() }) {
             _uiState.value = _uiState.value.copy(error = "Enter the 6-digit numeric OTP from your email.")
             return
         }
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
+            _uiState.value = _uiState.value.copy(isLoading = true, error = null, errorCode = null, infoMessage = null)
             container.authRepository.verifyOtp(
-                email = email.trim(),
+                email = cleanedEmail,
                 otp = cleanedOtp,
                 purpose = "LOGIN",
             ).onSuccess { user ->
@@ -234,12 +275,17 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     pendingEmail = "",
                     prefillEmail = "",
                     otpResendSecondsLeft = 0,
+                    error = null,
+                    errorCode = null,
+                    showLoginCtaFromRegister = false,
                 )
                 onSuccess(UserRole.fromApi(user.role))
             }.onFailure { err ->
+                val apiErr = PbHelpers.parseApiError(err, "OTP verification failed")
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    error = PbHelpers.parseErrorMessage(err, "OTP verification failed"),
+                    errorCode = apiErr.code,
+                    error = apiErr.message,
                 )
             }
         }
@@ -287,7 +333,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         onCustomerSuccess: (UserRole) -> Unit,
     ) {
         val cleanedName = name.trim()
-        val cleanedEmail = email.trim()
+        val cleanedEmail = normalizeEmail(email)
         val cleanedPhone = phone.trim()
         val phoneDigits = cleanedPhone.filter { it.isDigit() }
         val st = _uiState.value
@@ -360,9 +406,18 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                             onCustomerSuccess(UserRole.fromApi(res.user.role))
                         }
                     }.onFailure { err ->
+                        val apiErr = PbHelpers.parseApiError(err, "Customer registration failed")
+                        val isAlreadyReg = apiErr.code == "EMAIL_ALREADY_REGISTERED" || apiErr.statusCode == 409
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            error = PbHelpers.parseErrorMessage(err, "Customer registration failed"),
+                            errorCode = apiErr.code,
+                            error = if (isAlreadyReg) {
+                                "This email address is already registered. Please log in to your existing account."
+                            } else {
+                                apiErr.message
+                            },
+                            showLoginCtaFromRegister = isAlreadyReg,
+                            lastRegisterEmail = if (isAlreadyReg) cleanedEmail else "",
                         )
                     }
                 }
@@ -379,7 +434,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         confirmPassword: String,
     ) {
         val cleanedName = name.trim()
-        val cleanedEmail = email.trim()
+        val cleanedEmail = normalizeEmail(email)
         val cleanedPhone = phone.trim()
         val phoneDigits = cleanedPhone.filter { it.isDigit() }
         when {
@@ -419,9 +474,18 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     )
                     startCooldown(res.resendCooldownSeconds)
                 }.onFailure { err ->
+                    val apiErr = PbHelpers.parseApiError(err, "Failed to send verification code")
+                    val isAlreadyReg = apiErr.code == "EMAIL_ALREADY_REGISTERED" || apiErr.statusCode == 409
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Failed to send verification code"),
+                        errorCode = apiErr.code,
+                        error = if (isAlreadyReg) {
+                            "This email address is already registered. Please log in to your existing account."
+                        } else {
+                            apiErr.message
+                        },
+                        showLoginCtaFromRegister = isAlreadyReg,
+                        lastRegisterEmail = if (isAlreadyReg) cleanedEmail else "",
                     )
                 }
             }
@@ -553,6 +617,9 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             agentRequestSubmitted = null,
             agentStatusResult = null,
             error = null,
+            errorCode = null,
+            showLoginCtaFromRegister = false,
+            lastRegisterEmail = "",
             infoMessage = null,
         )
     }
@@ -628,10 +695,10 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun clearError() {
-        _uiState.value = _uiState.value.copy(error = null)
+        _uiState.value = _uiState.value.copy(error = null, errorCode = null, showLoginCtaFromRegister = false)
     }
 
     fun clearMessages() {
-        _uiState.value = _uiState.value.copy(error = null, infoMessage = null)
+        _uiState.value = _uiState.value.copy(error = null, errorCode = null, infoMessage = null, showLoginCtaFromRegister = false)
     }
 }

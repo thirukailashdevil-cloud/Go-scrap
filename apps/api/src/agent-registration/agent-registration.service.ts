@@ -319,7 +319,12 @@ export class AgentRegistrationService {
     }
 
     const [existingUser, existingPhoneUser, existingPending] = await Promise.all([
-      this.prisma.user.findUnique({ where: { email }, select: { id: true } }),
+      (this.prisma.user as any).findFirst
+        ? this.prisma.user.findFirst({
+            where: { email: { equals: email, mode: 'insensitive' } },
+            select: { id: true },
+          })
+        : this.prisma.user.findUnique({ where: { email }, select: { id: true } }),
       (this.prisma.user as any).findFirst
         ? this.prisma.user.findFirst({
             where: { phone },
@@ -328,7 +333,7 @@ export class AgentRegistrationService {
         : Promise.resolve(null),
       this.prisma.agentRegistrationRequest.findFirst({
         where: {
-          email,
+          email: { equals: email, mode: 'insensitive' },
           status: {
             in: [
               AgentRequestStatus.PENDING,
