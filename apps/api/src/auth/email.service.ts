@@ -232,4 +232,49 @@ export class EmailService {
       logLabel: params.approved ? 'agent-approved' : 'agent-rejected',
     });
   }
+
+  async sendPasswordResetEmail(params: {
+    to: string;
+    code: string;
+    recipientName?: string;
+    expiresMinutes: number;
+  }): Promise<void> {
+    const greeting = params.recipientName?.trim()
+      ? `Hello ${params.recipientName.trim()},`
+      : 'Hello,';
+    const subject = 'GoScrap – Password Reset Verification Code';
+    const text = [
+      greeting,
+      '',
+      'We received a request to reset your GoScrap password.',
+      '',
+      'Your single-use password reset code is:',
+      params.code,
+      '',
+      `This code expires in ${params.expiresMinutes} minutes.`,
+      'If you did not request a password reset, you can safely ignore this email.',
+      '',
+      'GoScrap Security Team',
+    ].join('\n');
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+        <p style="font-size:12px;font-weight:700;letter-spacing:1.2px;color:#15803d;margin:0 0 8px 0;">GO SCRAP</p>
+        <h2 style="color:#111827;margin:0 0 12px 0;">Password Reset Code</h2>
+        <p style="color:#374151;">${greeting}</p>
+        <p style="color:#374151;">Use this single-use code to set a new password:</p>
+        <div style="margin:14px 0;padding:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;text-align:center;">
+          <span style="font-size:30px;font-weight:700;letter-spacing:8px;color:#166534;">${params.code}</span>
+        </div>
+        <p style="color:#4b5563;font-size:13px;">Expires in <strong>${params.expiresMinutes} minutes</strong>. Never share this code with anyone.</p>
+      </div>
+    `.trim();
+
+    await this.sendEmail({
+      to: params.to,
+      subject,
+      text,
+      html,
+      logLabel: 'password-reset',
+    });
+  }
 }

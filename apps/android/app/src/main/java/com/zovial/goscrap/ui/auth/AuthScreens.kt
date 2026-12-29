@@ -1,5 +1,8 @@
 package com.zovial.goscrap.ui.auth
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -63,8 +66,10 @@ fun LoginScreen(
     onVerifyLoginOtp: (String, String) -> Unit,
     onChangeLoginEmail: () -> Unit,
     onLoginWithPassword: (String, String) -> Unit,
+    onSendForgotPasswordCode: (String) -> Unit = {},
+    onResetPassword: (email: String, code: String, newPass: String, confirmPass: String) -> Unit = { _, _, _, _ -> },
+    onResetForgotPassword: () -> Unit = {},
     onSecretAdminTrigger: () -> Unit,
-    onRetryHealth: () -> Unit,
     onNavigateRegister: () -> Unit,
     onNavigateRegisterCustomer: () -> Unit = onNavigateRegister,
     onNavigateRegisterAgent: () -> Unit = onNavigateRegister,
@@ -77,18 +82,107 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
+    var fpEmail by remember { mutableStateOf("") }
+    var fpCode by remember { mutableStateOf("") }
+    var fpNewPass by remember { mutableStateOf("") }
+    var fpConfirmPass by remember { mutableStateOf("") }
 
     if (showForgotPasswordDialog) {
         AlertDialog(
-            onDismissRequest = { showForgotPasswordDialog = false },
-            title = { Text("Forgot Password?") },
+            onDismissRequest = {
+                showForgotPasswordDialog = false
+                onResetForgotPassword()
+            },
+            title = { Text("Reset Password") },
             text = {
-                Text(
-                    "Please contact GoScrap Support (${BuildConfig.SUPPORT_EMAIL}) to reset your password.",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when (state.forgotPasswordStep) {
+                        0 -> {
+                            Text("Enter your registered email address to receive a 6-digit password reset code.")
+                            OutlinedTextField(
+                                value = fpEmail,
+                                onValueChange = { fpEmail = it },
+                                label = { Text("Registered Email") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        1 -> {
+                            Text("Enter the 6-digit code sent to ${state.forgotPasswordEmail} and choose a new password.")
+                            OutlinedTextField(
+                                value = fpCode,
+                                onValueChange = { if (it.length <= 6 && it.all { c -> c.isDigit() }) fpCode = it },
+                                label = { Text("6-digit Reset Code") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = fpNewPass,
+                                onValueChange = { fpNewPass = it },
+                                label = { Text("New Password (min 6 chars)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = fpConfirmPass,
+                                onValueChange = { fpConfirmPass = it },
+                                label = { Text("Confirm New Password") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        else -> {
+                            Text(
+                                state.forgotPasswordMessage ?: "Password reset successfully. Sign in with your new password.",
+                                color = EcoLeafGreen,
+                            )
+                        }
+                    }
+                    state.forgotPasswordError?.let {
+                        Text(it, color = GoScrapColors.ErrorCoral, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (state.forgotPasswordStep == 1 && state.forgotPasswordMessage != null) {
+                        Text(state.forgotPasswordMessage, color = EcoLeafGreen, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             },
             confirmButton = {
-                TextButton(onClick = { showForgotPasswordDialog = false }) { Text("Close", color = EcoLeafGreen) }
+                when (state.forgotPasswordStep) {
+                    0 -> Button(
+                        onClick = { onSendForgotPasswordCode(fpEmail) },
+                        enabled = !state.isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = EcoLeafGreen, contentColor = Color.White),
+                    ) { Text(if (state.isLoading) "Sending..." else "Send Code") }
+                    1 -> Button(
+                        onClick = { onResetPassword(state.forgotPasswordEmail, fpCode, fpNewPass, fpConfirmPass) },
+                        enabled = !state.isLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = EcoLeafGreen, contentColor = Color.White),
+                    ) { Text(if (state.isLoading) "Resetting..." else "Reset Password") }
+                    else -> TextButton(
+                        onClick = {
+                            showForgotPasswordDialog = false
+                            fpEmail = ""
+                            fpCode = ""
+                            fpNewPass = ""
+                            fpConfirmPass = ""
+                            onResetForgotPassword()
+                        },
+                    ) { Text("Done", color = EcoLeafGreen) }
+                }
+            },
+            dismissButton = {
+                if (state.forgotPasswordStep != 2) {
+                    TextButton(
+                        onClick = {
+                            showForgotPasswordDialog = false
+                            onResetForgotPassword()
+                        },
+                    ) { Text("Cancel") }
+                }
             },
         )
     }
@@ -364,75 +458,17 @@ fun LoginScreen(
                 }
             }
 
-            // Debug-only quick sign-in excludes Admin completely per security policy
-            if (BuildConfig.DEBUG) {
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = EcoFieldBorder)
-                    Text(
-                        text = "QUICK DEV ROLE SIGN-IN",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF64748B),
-                    )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = EcoFieldBorder)
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            useOtpMode = false
-                            email = "customer@goscrap.in"
-                            password = "GoScrap@2026"
-                            onLoginWithPassword(email, password)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        enabled = !state.isLoading,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, EcoFieldBorder),
-                    ) {
-                        Icon(Icons.Outlined.Person, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Customer", color = EcoDarkGreen, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            useOtpMode = false
-                            email = "agent@goscrap.in"
-                            password = "GoScrap@2026"
-                            onLoginWithPassword(email, password)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(46.dp),
-                        enabled = !state.isLoading,
-                        shape = RoundedCornerShape(24.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, EcoFieldBorder),
-                    ) {
-                        Icon(Icons.Outlined.TwoWheeler, contentDescription = null, tint = EcoLeafGreen, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Agent", color = EcoDarkGreen, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                }
-            }
-
             Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButton(
-                    onClick = { showForgotPasswordDialog = true },
+                    onClick = {
+                        fpEmail = email
+                        onResetForgotPassword()
+                        showForgotPasswordDialog = true
+                    },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 ) {
                     Text("Forgot Password?", style = MaterialTheme.typography.labelMedium, color = EcoLeafGreen)
@@ -477,22 +513,14 @@ fun LoginScreen(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = onSecretAdminTrigger,
+                enabled = !state.isLoading,
             ) {
-                Text(
-                    text = state.backendStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF64748B),
-                )
-                TextButton(
-                    onClick = onRetryHealth,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                ) {
-                    Text("Ping", style = MaterialTheme.typography.labelSmall, color = EcoLeafGreen)
-                }
+                Icon(Icons.Outlined.AdminPanelSettings, contentDescription = null, tint = Color(0xFF64748B), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Admin Login (Restricted)", style = MaterialTheme.typography.labelMedium, color = Color(0xFF64748B))
             }
 
             Spacer(Modifier.height(6.dp))
@@ -721,9 +749,10 @@ fun AdminAuthScreen(
 fun RegisterScreen(
     state: AuthUiState,
     onSelectRole: (String) -> Unit,
-    onDirectRegister: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String) -> Unit,
+    onDirectRegister: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String, dob: String, currentAddr: String, aadhaarAddr: String, aadhaarNum: String, vehicle: String) -> Unit,
     onSendRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String) -> Unit,
-    onVerifyRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String, otp: String) -> Unit,
+    onVerifyRegisterOtp: (role: String, name: String, email: String, phone: String, pass: String, confirmPass: String, details: String, otp: String, dob: String, currentAddr: String, aadhaarAddr: String, aadhaarNum: String, vehicle: String) -> Unit,
+    onUploadAgentDocument: (uri: Uri, docType: String) -> Unit = { _, _ -> },
     onCheckAgentStatus: (email: String) -> Unit,
     onChangeEmail: () -> Unit,
     onBackToLogin: () -> Unit,
@@ -732,11 +761,27 @@ fun RegisterScreen(
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
+    var dob by rememberSaveable { mutableStateOf("") }
+    var currentAddress by rememberSaveable { mutableStateOf("") }
+    var aadhaarAddress by rememberSaveable { mutableStateOf("") }
+    var aadhaarNumber by rememberSaveable { mutableStateOf("") }
+    var vehicleInfo by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var applicationDetails by rememberSaveable { mutableStateOf("") }
     var otp by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+    var pendingDocType by remember { mutableStateOf<String?>(null) }
+
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        val dt = pendingDocType
+        if (uri != null && dt != null) {
+            onUploadAgentDocument(uri, dt)
+        }
+        pendingDocType = null
+    }
 
     val isAgentRole = state.registrationRole == "PICKUP_AGENT"
     val submittedAgent = state.agentRequestSubmitted
@@ -898,14 +943,101 @@ fun RegisterScreen(
 
                 if (isAgentRole) {
                     OutlinedTextField(
-                        value = applicationDetails,
-                        onValueChange = { applicationDetails = it; onClearMessages() },
-                        label = { Text("Vehicle / Service Zone Details") },
+                        value = dob,
+                        onValueChange = { dob = it; onClearMessages() },
+                        label = { Text("Date of Birth / Age") },
+                        placeholder = { Text("e.g. 1995-04-12") },
+                        leadingIcon = { Icon(Icons.Outlined.CalendarToday, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = currentAddress,
+                        onValueChange = { currentAddress = it; onClearMessages() },
+                        label = { Text("Current Residential Address") },
+                        leadingIcon = { Icon(Icons.Outlined.Home, contentDescription = null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = aadhaarAddress,
+                        onValueChange = { aadhaarAddress = it; onClearMessages() },
+                        label = { Text("Address as on Aadhaar") },
+                        leadingIcon = { Icon(Icons.Outlined.LocationOn, contentDescription = null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = aadhaarNumber,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }
+                            if (digits.length <= 12) aadhaarNumber = digits
+                            onClearMessages()
+                        },
+                        label = { Text("Aadhaar Number (stored masked only)") },
+                        placeholder = { Text("12-digit number (masked as XXXX-XXXX-1234)") },
+                        leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = vehicleInfo,
+                        onValueChange = { vehicleInfo = it; onClearMessages() },
+                        label = { Text("Vehicle Info / Service Zone") },
                         placeholder = { Text("e.g. Cargo bike, North Chennai") },
                         leadingIcon = { Icon(Icons.Outlined.TwoWheeler, contentDescription = null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(10.dp))
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("KYC DOCUMENTS (PRIVATE STORAGE)", style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
+                            listOf(
+                                Triple("profile", "Profile Photo", state.agentProfilePhotoKey != null),
+                                Triple("aadhaar", "Aadhaar Card (Mandatory)", state.agentAadhaarDocKey != null),
+                                Triple("pan", "PAN Card (Optional)", state.agentPanDocKey != null),
+                                Triple("driving_license", "Driving Licence (Optional)", state.agentDlDocKey != null),
+                            ).forEach { (key, label, uploaded) ->
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingDocType = key
+                                        docPickerLauncher.launch("*/*")
+                                    },
+                                    enabled = !state.isUploadingDoc,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(
+                                        if (uploaded) Icons.Outlined.CheckCircle else Icons.Outlined.UploadFile,
+                                        contentDescription = null,
+                                        tint = if (uploaded) GoScrapColors.EcoGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (uploaded) "$label ✓" else "Upload $label")
+                                }
+                            }
+                            if (state.isUploadingDoc) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoScrapColors.EcoGreen)
+                            }
+                            state.agentDocUploadStatus?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = GoScrapColors.EcoGreen)
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(10.dp))
                 }
 
@@ -1020,6 +1152,11 @@ fun RegisterScreen(
                             confirmPassword,
                             applicationDetails,
                             otp,
+                            dob,
+                            currentAddress,
+                            aadhaarAddress,
+                            aadhaarNumber,
+                            vehicleInfo,
                         )
                     } else if (state.registrationOtpRequired) {
                         onSendRegisterOtp(
@@ -1039,6 +1176,11 @@ fun RegisterScreen(
                             password,
                             confirmPassword,
                             applicationDetails,
+                            dob,
+                            currentAddress,
+                            aadhaarAddress,
+                            aadhaarNumber,
+                            vehicleInfo,
                         )
                     }
                 },

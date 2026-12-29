@@ -14,22 +14,27 @@ export class AdminService {
 
   async getDashboard() {
     const [
+      totalUsers,
       totalCustomers,
       totalAgents,
       totalPickups,
       pendingPickups,
+      assignedPickups,
       activePickups,
       completedPickups,
+      cancelledPickups,
       openComplaints,
       pendingAgentRequests,
       approvedAgentRequests,
       rejectedAgentRequests,
       verifiedAgg,
     ] = await Promise.all([
+      this.prisma.user.count(),
       this.prisma.user.count({ where: { role: UserRole.CUSTOMER } }),
-      this.prisma.user.count({ where: { role: UserRole.PICKUP_AGENT, isActive: true } }),
+      this.prisma.user.count({ where: { role: UserRole.PICKUP_AGENT } }),
       this.prisma.pickup.count(),
       this.prisma.pickup.count({ where: { status: PickupStatus.PENDING } }),
+      this.prisma.pickup.count({ where: { status: PickupStatus.ASSIGNED } }),
       this.prisma.pickup.count({
         where: {
           status: {
@@ -43,9 +48,18 @@ export class AdminService {
         },
       }),
       this.prisma.pickup.count({ where: { status: PickupStatus.COMPLETED } }),
+      this.prisma.pickup.count({ where: { status: PickupStatus.CANCELLED } }),
       this.prisma.complaint.count({ where: { status: { in: ['OPEN', 'IN_REVIEW'] } } }),
       this.prisma.agentRegistrationRequest.count({
-        where: { status: AgentRequestStatus.PENDING },
+        where: {
+          status: {
+            in: [
+              AgentRequestStatus.PENDING,
+              AgentRequestStatus.SUBMITTED,
+              AgentRequestStatus.UNDER_REVIEW,
+            ],
+          },
+        },
       }),
       this.prisma.agentRegistrationRequest.count({
         where: { status: AgentRequestStatus.APPROVED },
@@ -60,12 +74,15 @@ export class AdminService {
     ]);
 
     return {
+      totalUsers,
       totalCustomers,
       totalAgents,
       totalPickups,
       pendingPickups,
+      assignedPickups,
       activePickups,
       completedPickups,
+      cancelledPickups,
       openComplaints,
       pendingAgentRequests,
       approvedAgentRequests,
@@ -75,9 +92,22 @@ export class AdminService {
     };
   }
 
-  listUsers(role?: UserRole) {
+  listUsers(role?: UserRole, q?: string) {
+    const query = q?.trim();
     return this.prisma.user.findMany({
-      where: role ? { role } : undefined,
+      where: {
+        ...(role ? { role } : {}),
+        ...(query
+          ? {
+              OR: [
+                { fullName: { contains: query, mode: 'insensitive' as const } },
+                { email: { contains: query, mode: 'insensitive' as const } },
+                { goScrapId: { contains: query, mode: 'insensitive' as const } },
+                { phone: { contains: query, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -93,6 +123,100 @@ export class AdminService {
         lastSeenAt: true,
         createdAt: true,
       },
+    });
+  }
+
+  async getAgentsSummary() {
+    const [agents, grouped] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { role: UserRole.PICKUP_AGENT },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          goScrapId: true,
+          email: true,
+          fullName: true,
+          phone: true,
+          avatarUrl: true,
+          isActive: true,
+          isOnline: true,
+          lastSeenAt: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.pickup.groupBy({
+        by: ['assignedAgentId', 'status'],
+        where: { assignedAgentId: { not: null } },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const statsByAgent = new Map<
+      string,
+      {
+        total: number;
+        assigned: number;
+        accepted: number;
+        inProgress: number;
+        verified: number;
+        completed: number;
+        cancelled: number;
+      }
+    >();
+
+    for (const row of grouped) {
+      if (!row.assignedAgentId) continue;
+      const entry = statsByAgent.get(row.assignedAgentId) ?? {
+        total: 0,
+        assigned: 0,
+        accepted: 0,
+        inProgress: 0,
+        verified: 0,
+        completed: 0,
+        cancelled: 0,
+      };
+      const c = row._count._all;
+      entry.total += c;
+      switch (row.status) {
+        case PickupStatus.ASSIGNED:
+          entry.assigned += c;
+          break;
+        case PickupStatus.ACCEPTED:
+          entry.accepted += c;
+          break;
+        case PickupStatus.IN_PROGRESS:
+          entry.inProgress += c;
+          break;
+        case PickupStatus.VERIFIED:
+          entry.verified += c;
+          break;
+        case PickupStatus.COMPLETED:
+          entry.completed += c;
+          break;
+        case PickupStatus.CANCELLED:
+          entry.cancelled += c;
+          break;
+      }
+      statsByAgent.set(row.assignedAgentId, entry);
+    }
+
+    return agents.map((agent) => {
+      const stats = statsByAgent.get(agent.id) ?? {
+        total: 0,
+        assigned: 0,
+        accepted: 0,
+        inProgress: 0,
+        verified: 0,
+        completed: 0,
+        cancelled: 0,
+      };
+      const activeWorkload =
+        stats.assigned + stats.accepted + stats.inProgress + stats.verified;
+      return {
+        ...agent,
+        activeWorkload,
+        ...stats,
+      };
     });
   }
 

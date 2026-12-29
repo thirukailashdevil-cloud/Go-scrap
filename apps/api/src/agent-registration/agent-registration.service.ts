@@ -1,11 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  Logger,
-  NotFoundException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -23,7 +16,37 @@ import { EmailService } from '../auth/email.service';
 import { ChatService } from '../chat/chat.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { STORAGE_SERVICE, StorageService } from '../storage/storage.interface';
 import { CreateAgentRequestDto } from './agent-registration.dto';
+
+function maskAadhaarNumber(raw?: string | null): string | null {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length < 4) return null;
+  return `XXXX-XXXX-${digits.slice(-4)}`;
+}
+
+const ALLOWED_DOC_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'application/pdf',
+]);
+
+function appendHistory(
+  existing: any,
+  entry: { action: string; actorId?: string | null; reason?: string | null; at?: string },
+): Prisma.InputJsonValue {
+  const list = Array.isArray(existing) ? [...existing] : [];
+  list.push({
+    action: entry.action,
+    actorId: entry.actorId ?? null,
+    reason: entry.reason ?? null,
+    at: entry.at ?? new Date().toISOString(),
+  });
+  return list as Prisma.InputJsonValue;
+}
 
 export function sanitizeAgentRequest(
   req: AgentRegistrationRequest & {
@@ -48,11 +71,22 @@ export function sanitizeAgentRequest(
     email: req.email,
     phone: req.phone,
     addressLine1: req.addressLine1 ?? null,
+    dateOfBirth: (req as any).dateOfBirth ?? null,
+    currentAddress: (req as any).currentAddress ?? req.addressLine1 ?? null,
+    aadhaarAddress: (req as any).aadhaarAddress ?? null,
+    aadhaarMasked: (req as any).aadhaarMasked ?? null,
     city: req.city ?? null,
     state: req.state ?? null,
     pincode: req.pincode ?? null,
     vehicleInfo: req.vehicleInfo ?? null,
     governmentIdNumber: req.governmentIdNumber ?? null,
+    hasProfilePhoto: Boolean((req as any).profilePhotoKey),
+    hasAadhaarDoc: Boolean((req as any).aadhaarDocKey),
+    hasPanDoc: Boolean((req as any).panDocKey),
+    hasDrivingLicenseDoc: Boolean((req as any).drivingLicenseDocKey),
+    approvalHistory: Array.isArray((req as any).approvalHistoryJson)
+      ? (req as any).approvalHistoryJson
+      : [],
     documentUrls: Array.isArray(req.documentUrlsJson)
       ? (req.documentUrlsJson as string[])
       : [],
@@ -85,7 +119,64 @@ export class AgentRegistrationService {
     private readonly audit: AuditService,
     private readonly emailService: EmailService,
     private readonly chatService: ChatService,
+    @Inject(STORAGE_SERVICE) private readonly storage: StorageService,
   ) {}
+
+  async uploadPrivateDocument(file: Express.Multer.File, rawDocType: string) {
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Uploaded document is empty.');
+    }
+    const sizeBytes = file.size ?? file.buffer.length;
+    if (sizeBytes > 10 * 1024 * 1024) {
+      throw new BadRequestException('Document exceeds 10 MB limit.');
+    }
+    const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_DOC_MIMES.has(mime)) {
+      throw new BadRequestException(`Unsupported document type (${mime}). Upload JPG, PNG, WebP, or PDF.`);
+    }
+    const allowedFolders = new Set(['profile', 'aadhaar', 'pan', 'driving_license', 'other']);
+    const folder = allowedFolders.has(rawDocType.toLowerCase()) ? rawDocType.toLowerCase() : 'other';
+    const anyStorage = this.storage as any;
+    if (typeof anyStorage.savePrivateFile === 'function') {
+      const stored = await anyStorage.savePrivateFile(`agent-kyc/${folder}`, file);
+      return {
+        ok: true,
+        docType: folder,
+        storageKey: stored.storageKey,
+        mimeType: stored.mimeType,
+        sizeBytes: stored.sizeBytes,
+      };
+    }
+    throw new BadRequestException('Private document storage driver is not configured.');
+  }
+
+  async getSignedDocumentUrls(requestId: string) {
+    const req = await this.prisma.agentRegistrationRequest.findUnique({
+      where: { id: requestId },
+    });
+    if (!req) {
+      throw new NotFoundException('Agent registration request not found.');
+    }
+    const anyStorage = this.storage as any;
+    const sign = async (key?: string | null): Promise<string | null> => {
+      if (!key || typeof anyStorage.createSignedUrl !== 'function') return null;
+      return anyStorage.createSignedUrl(key, 300); // 5-minute short-lived URL
+    };
+    const [profilePhotoUrl, aadhaarDocUrl, panDocUrl, drivingLicenseDocUrl] = await Promise.all([
+      sign((req as any).profilePhotoKey),
+      sign((req as any).aadhaarDocKey),
+      sign((req as any).panDocKey),
+      sign((req as any).drivingLicenseDocKey),
+    ]);
+    return {
+      expiresInSeconds: 300,
+      aadhaarMasked: (req as any).aadhaarMasked ?? null,
+      profilePhotoUrl,
+      aadhaarDocUrl,
+      panDocUrl,
+      drivingLicenseDocUrl,
+    };
+  }
 
   private hashOtp(email: string, otp: string): string {
     const secret = this.config.get<string>(
@@ -263,33 +354,73 @@ export class AgentRegistrationService {
     }
 
     const emailVerified = await this.verifyEmailOwnership(email, dto);
-
     const passwordHash = await bcrypt.hash(dto.password, 10);
+    const aadhaarMasked = maskAadhaarNumber(dto.aadhaarNumber);
+
+    // Allow resubmission if an applicant's latest request was NEEDS_CORRECTION.
+    const needsCorrectionRow = (this.prisma.agentRegistrationRequest as any).findFirst
+      ? await this.prisma.agentRegistrationRequest.findFirst({
+          where: { email, status: AgentRequestStatus.NEEDS_CORRECTION },
+          orderBy: { submittedAt: 'desc' },
+        })
+      : null;
 
     let created: AgentRegistrationRequest;
     try {
-      created = await this.prisma.agentRegistrationRequest.create({
-        data: {
-          fullName,
-          email,
-          phone,
-          passwordHash,
-          addressLine1: dto.addressLine1?.trim() || null,
-          city: dto.city?.trim() || null,
-          state: dto.state?.trim() || null,
-          pincode: dto.pincode?.trim() || null,
-          vehicleInfo: dto.vehicleInfo?.trim() || null,
-          governmentIdNumber: dto.governmentIdNumber?.trim() || null,
-          documentUrlsJson:
-            dto.documentUrls && dto.documentUrls.length > 0
-              ? (dto.documentUrls.filter((u) => u.startsWith('https://')) as any)
-              : undefined,
-          applicationDetails: dto.applicationDetails?.trim() || null,
-          status: AgentRequestStatus.PENDING,
-          emailVerified,
-          termsAcceptedAt: dto.termsAccepted ? new Date() : null,
-        },
-      });
+      const commonData: any = {
+        fullName,
+        email,
+        phone,
+        passwordHash,
+        dateOfBirth: dto.dateOfBirth?.trim() || null,
+        addressLine1: dto.addressLine1?.trim() || dto.currentAddress?.trim() || null,
+        currentAddress: dto.currentAddress?.trim() || dto.addressLine1?.trim() || null,
+        aadhaarAddress: dto.aadhaarAddress?.trim() || null,
+        ...(aadhaarMasked ? { aadhaarMasked } : {}),
+        city: dto.city?.trim() || null,
+        state: dto.state?.trim() || null,
+        pincode: dto.pincode?.trim() || null,
+        vehicleInfo: dto.vehicleInfo?.trim() || null,
+        governmentIdNumber: dto.governmentIdNumber?.trim() || null,
+        ...(dto.profilePhotoKey?.trim() ? { profilePhotoKey: dto.profilePhotoKey.trim() } : {}),
+        ...(dto.aadhaarDocKey?.trim() ? { aadhaarDocKey: dto.aadhaarDocKey.trim() } : {}),
+        ...(dto.panDocKey?.trim() ? { panDocKey: dto.panDocKey.trim() } : {}),
+        ...(dto.drivingLicenseDocKey?.trim() ? { drivingLicenseDocKey: dto.drivingLicenseDocKey.trim() } : {}),
+        ...(dto.fcmToken?.trim() ? { fcmToken: dto.fcmToken.trim() } : {}),
+        documentUrlsJson:
+          dto.documentUrls && dto.documentUrls.length > 0
+            ? (dto.documentUrls.filter((u) => u.startsWith('https://')) as any)
+            : undefined,
+        applicationDetails: dto.applicationDetails?.trim() || null,
+        status: AgentRequestStatus.PENDING,
+        emailVerified,
+        termsAcceptedAt: dto.termsAccepted ? new Date() : null,
+        correctionNotes: null,
+        rejectionReason: null,
+      };
+      if (needsCorrectionRow) {
+        created = await this.prisma.agentRegistrationRequest.update({
+          where: { id: needsCorrectionRow.id },
+          data: {
+            ...commonData,
+            submittedAt: new Date(),
+            approvalHistoryJson: appendHistory((needsCorrectionRow as any).approvalHistoryJson, {
+              action: 'RESUBMITTED',
+              reason: 'Applicant submitted corrections',
+            }),
+          },
+        });
+      } else {
+        created = await this.prisma.agentRegistrationRequest.create({
+          data: {
+            ...commonData,
+            approvalHistoryJson: appendHistory([], {
+              action: 'SUBMITTED',
+              reason: 'Initial application submitted',
+            }),
+          },
+        });
+      }
     } catch (err: any) {
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -442,7 +573,12 @@ export class AgentRegistrationService {
         if (!current) {
           throw new NotFoundException('Agent registration request not found.');
         }
-        if (current.status !== AgentRequestStatus.PENDING) {
+        const approvableStatuses: AgentRequestStatus[] = [
+          AgentRequestStatus.PENDING,
+          AgentRequestStatus.SUBMITTED,
+          AgentRequestStatus.UNDER_REVIEW,
+        ];
+        if (!approvableStatuses.includes(current.status)) {
           throw new ConflictException(
             `Agent registration request is already ${current.status}.`,
           );
@@ -470,7 +606,7 @@ export class AgentRegistrationService {
 
         // Atomic conditional claim prevents concurrent double-approval race
         const claimed = await tx.agentRegistrationRequest.updateMany({
-          where: { id: requestId, status: AgentRequestStatus.PENDING },
+          where: { id: requestId, status: { in: approvableStatuses } },
           data: {
             status: AgentRequestStatus.APPROVED,
             reviewedById: adminId,
@@ -511,6 +647,11 @@ export class AgentRegistrationService {
           data: {
             createdUserId: createdAgent.id,
             passwordHash: null, // Clear sensitive hash from pending request
+            approvalHistoryJson: appendHistory((current as any).approvalHistoryJson, {
+              action: 'APPROVED',
+              actorId: adminId,
+              reason: `Created agent account ${createdAgent.goScrapId}`,
+            }),
           },
           include: {
             reviewedBy: {
@@ -546,19 +687,41 @@ export class AgentRegistrationService {
       },
     );
 
-    // Persist welcome notification for newly approved Agent (non-blocking if FCM unavailable)
+    // Exact required welcome notification upon Agent approval (DB + pre-first-login FCM + email fallback)
+    const welcomeTitle = 'Welcome to GoScrap!';
+    const welcomeBody =
+      'Your GoScrap Agent account has been created successfully. Welcome to GoScrap! You can now log in and start receiving pickup assignments.';
+
     await this.notifications
       .notifyUser({
         userId: agentUser.id,
         type: NotificationType.SYSTEM,
-        title: 'Agent Application Approved',
-        body: `Welcome ${agentUser.fullName}! Your GoScrap Pickup Agent account (${agentUser.goScrapId}) is now active.`,
+        title: welcomeTitle,
+        body: welcomeBody,
         data: {
           type: 'AGENT_APPROVED',
           goScrapId: agentUser.goScrapId,
         },
       })
       .catch(() => undefined);
+
+    const applicantFcm = (approvedRequest as any).fcmToken as string | null | undefined;
+    const anyNotif = this.notifications as any;
+    if (applicantFcm && typeof anyNotif.sendDirectTokenPush === 'function') {
+      await anyNotif
+        .sendDirectTokenPush({
+          token: applicantFcm,
+          title: welcomeTitle,
+          body: welcomeBody,
+          data: {
+            type: 'AGENT_APPROVED',
+            goScrapId: agentUser.goScrapId,
+          },
+        })
+        .catch((err: any) =>
+          this.logger.warn(`Pre-login welcome FCM push failed: ${err?.message || err}`),
+        );
+    }
 
     await this.emailService
       .sendAgentDecisionEmail({
@@ -599,20 +762,30 @@ export class AgentRegistrationService {
       if (!current) {
         throw new NotFoundException('Agent registration request not found.');
       }
-      if (current.status !== AgentRequestStatus.PENDING) {
+      const rejectableStatuses: AgentRequestStatus[] = [
+        AgentRequestStatus.PENDING,
+        AgentRequestStatus.SUBMITTED,
+        AgentRequestStatus.UNDER_REVIEW,
+      ];
+      if (!rejectableStatuses.includes(current.status)) {
         throw new ConflictException(
           `Agent registration request is already ${current.status}.`,
         );
       }
 
       const claimed = await tx.agentRegistrationRequest.updateMany({
-        where: { id: requestId, status: AgentRequestStatus.PENDING },
+        where: { id: requestId, status: { in: rejectableStatuses } },
         data: {
           status: AgentRequestStatus.REJECTED,
           reviewedById: adminId,
           reviewedAt: now,
           rejectionReason: cleanedReason,
           passwordHash: null, // Remove temporary password hash on rejection
+          approvalHistoryJson: appendHistory((current as any).approvalHistoryJson, {
+            action: 'REJECTED',
+            actorId: adminId,
+            reason: cleanedReason,
+          }),
         },
       });
       if (claimed.count !== 1) {
@@ -702,6 +875,11 @@ export class AgentRegistrationService {
           correctionNotes: cleanedNotes,
           reviewedById: adminId,
           reviewedAt: now,
+          approvalHistoryJson: appendHistory((current as any).approvalHistoryJson, {
+            action: 'CORRECTION_REQUESTED',
+            actorId: adminId,
+            reason: cleanedNotes,
+          }),
         },
         include: {
           reviewedBy: {
@@ -731,6 +909,19 @@ export class AgentRegistrationService {
 
       return row;
     });
+
+    await this.emailService
+      .sendAgentDecisionEmail({
+        to: updated.email,
+        applicantName: updated.fullName,
+        approved: false,
+        reason: `Correction requested: ${cleanedNotes}`,
+      })
+      .catch((err) =>
+        this.logger.warn(
+          `Correction email could not be sent: ${err?.message || err}`,
+        ),
+      );
 
     return sanitizeAgentRequest(updated);
   }

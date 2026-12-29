@@ -347,7 +347,6 @@ class MainActivity : ComponentActivity() {
                     ) {
                         composable(Routes.SPLASH) {
                             SplashScreen(
-                                backendStatus = authState.backendStatus,
                                 onFinished = {
                                     val target = when {
                                         session.isLoggedIn -> homeForRole(session.role)
@@ -391,11 +390,15 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onSendForgotPasswordCode = { email -> authViewModel.sendForgotPasswordCode(email) },
+                                onResetPassword = { email, code, newPass, confirmPass ->
+                                    authViewModel.submitPasswordReset(email, code, newPass, confirmPass)
+                                },
+                                onResetForgotPassword = { authViewModel.resetForgotPassword() },
                                 onSecretAdminTrigger = {
                                     authViewModel.clearMessages()
                                     navController.navigate(Routes.ADMIN_AUTH)
                                 },
-                                onRetryHealth = { authViewModel.verifyBackend() },
                                 onNavigateRegister = {
                                     authViewModel.clearMessages()
                                     navController.navigate(Routes.REGISTER)
@@ -437,8 +440,8 @@ class MainActivity : ComponentActivity() {
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
-                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details ->
-                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details) { userRole ->
+                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
@@ -447,13 +450,14 @@ class MainActivity : ComponentActivity() {
                                 onSendRegisterOtp = { role, name, email, phone, pass, confirmPass ->
                                     authViewModel.sendRegisterOtp(role, name, email, phone, pass, confirmPass)
                                 },
-                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp ->
-                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp) { userRole ->
+                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
+                                onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
                                 onBackToLogin = {
@@ -469,8 +473,8 @@ class MainActivity : ComponentActivity() {
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
-                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details ->
-                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details) { userRole ->
+                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
@@ -479,13 +483,14 @@ class MainActivity : ComponentActivity() {
                                 onSendRegisterOtp = { role, name, email, phone, pass, confirmPass ->
                                     authViewModel.sendRegisterOtp(role, name, email, phone, pass, confirmPass)
                                 },
-                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp ->
-                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp) { userRole ->
+                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
+                                onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
                                 onBackToLogin = {
@@ -500,8 +505,8 @@ class MainActivity : ComponentActivity() {
                             RegisterScreen(
                                 state = authState,
                                 onSelectRole = { role -> authViewModel.setRegistrationRole(role) },
-                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details ->
-                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details) { userRole ->
+                                onDirectRegister = { role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.submitDirectRegistration(role, name, email, phone, pass, confirmPass, details, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
@@ -510,13 +515,14 @@ class MainActivity : ComponentActivity() {
                                 onSendRegisterOtp = { role, name, email, phone, pass, confirmPass ->
                                     authViewModel.sendRegisterOtp(role, name, email, phone, pass, confirmPass)
                                 },
-                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp ->
-                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp) { userRole ->
+                                onVerifyRegisterOtp = { role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh ->
+                                    authViewModel.verifyRegisterOtp(role, name, email, phone, pass, confirmPass, details, otp, dob, curAddr, aadhAddr, aadhNum, veh) { userRole ->
                                         navController.navigate(homeForRole(userRole)) {
                                             popUpTo(Routes.LOGIN) { inclusive = true }
                                         }
                                     }
                                 },
+                                onUploadAgentDocument = { uri, docType -> authViewModel.uploadAgentDocument(uri, docType) },
                                 onCheckAgentStatus = { email -> authViewModel.checkAgentStatus(email) },
                                 onChangeEmail = { authViewModel.changeRegisterEmail() },
                                 onBackToLogin = {
@@ -594,6 +600,7 @@ class MainActivity : ComponentActivity() {
                         composable(Routes.AGENT_JOBS) {
                             Box(modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 AgentJobsScreen(
+                                    session = session,
                                     uiState = agentUiState,
                                     onRefresh = { agentViewModel.refresh() },
                                     onAccept = { agentViewModel.accept(it) },
@@ -627,8 +634,8 @@ class MainActivity : ComponentActivity() {
                                 AdminPickupsScreen(
                                     uiState = adminUiState,
                                     onRefresh = { adminViewModel.refreshAll() },
-                                    onAssignAgent = { pickupId, agentId ->
-                                        adminViewModel.assignAgent(pickupId, agentId)
+                                    onAssignAgent = { pickupId, agentId, note ->
+                                        adminViewModel.assignAgent(pickupId, agentId, note)
                                     },
                                 )
                             }
@@ -643,6 +650,8 @@ class MainActivity : ComponentActivity() {
                                     onApproveAgentRequest = { adminViewModel.approveAgentRequest(it) },
                                     onRejectAgentRequest = { id, reason -> adminViewModel.rejectAgentRequest(id, reason) },
                                     onRequestAgentCorrection = { id, notes -> adminViewModel.requestAgentCorrection(id, notes) },
+                                    onLoadRequestDocs = { id -> adminViewModel.loadAgentRequestDocuments(id) },
+                                    onClearRequestDocs = { adminViewModel.clearSelectedRequestDocs() },
                                     onCreateAgent = { name, email, phone, pass ->
                                         adminViewModel.createAgent(name, email, phone, pass)
                                     },

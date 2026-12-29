@@ -21,7 +21,6 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun SplashScreen(
-    backendStatus: String,
     onFinished: () -> Unit,
 ) {
     var visible by remember { mutableStateOf(false) }
@@ -70,12 +69,6 @@ fun SplashScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = backendStatus,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
             Text(
                 text = "ZOVIAL IMPERIUM PRIVATE LIMITED // CHENNAI",
                 style = MaterialTheme.typography.labelSmall,

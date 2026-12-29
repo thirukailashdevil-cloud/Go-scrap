@@ -35,6 +35,19 @@ interface GoScrapApi {
     @POST("auth/admin/login")
     suspend fun adminLogin(@Body body: AdminLoginRequestDto): AuthResponseDto
 
+    @POST("auth/forgot-password")
+    suspend fun forgotPassword(@Body body: ForgotPasswordRequestDto): MessageResponseDto
+
+    @POST("auth/reset-password")
+    suspend fun resetPassword(@Body body: ResetPasswordRequestDto): MessageResponseDto
+
+    @Multipart
+    @POST("agent-registration/documents")
+    suspend fun uploadAgentDocument(
+        @Part file: MultipartBody.Part,
+        @Part("docType") docType: RequestBody,
+    ): AgentDocUploadResponseDto
+
     @POST("agent-registration/request")
     suspend fun submitAgentRegistrationRequest(
         @Body body: CreateAgentRequestDto,
@@ -350,7 +363,13 @@ interface GoScrapApi {
     suspend fun adminDashboard(): AdminDashboardDto
 
     @GET("admin/users")
-    suspend fun adminUsers(@Query("role") role: String? = null): List<UserDto>
+    suspend fun adminUsers(
+        @Query("role") role: String? = null,
+        @Query("q") q: String? = null,
+    ): List<UserDto>
+
+    @GET("admin/agents/summary")
+    suspend fun adminAgentsSummary(): List<AgentSummaryDto>
 
     @POST("admin/users")
     suspend fun adminCreateUser(@Body body: CreateStaffUserRequestDto): UserDto
@@ -368,6 +387,9 @@ interface GoScrapApi {
 
     @GET("admin/agent-requests/{id}")
     suspend fun adminAgentRequestDetail(@Path("id") id: String): AgentRegistrationRequestDto
+
+    @GET("admin/agent-requests/{id}/documents")
+    suspend fun adminAgentRequestDocuments(@Path("id") id: String): AgentSignedDocsResponseDto
 
     @POST("admin/agent-requests/{id}/approve")
     suspend fun adminApproveAgentRequest(@Path("id") id: String): ApproveAgentResponseDto

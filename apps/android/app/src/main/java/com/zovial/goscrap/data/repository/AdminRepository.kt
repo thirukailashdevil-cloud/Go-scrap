@@ -5,7 +5,10 @@ import com.zovial.goscrap.data.remote.dto.*
 
 class AdminRepository(private val api: GoScrapApi) {
     suspend fun getDashboard(): Result<AdminDashboardDto> = runCatching { api.adminDashboard() }
-    suspend fun listUsers(role: String? = null): Result<List<UserDto>> = runCatching { api.adminUsers(role) }
+    suspend fun listUsers(role: String? = null, q: String? = null): Result<List<UserDto>> =
+        runCatching { api.adminUsers(role, q) }
+    suspend fun listAgentsSummary(): Result<List<AgentSummaryDto>> =
+        runCatching { api.adminAgentsSummary() }
     suspend fun createStaffUser(req: CreateStaffUserRequestDto): Result<UserDto> = runCatching { api.adminCreateUser(req) }
     suspend fun updateUserStatus(id: String, isActive: Boolean): Result<UserDto> =
         runCatching { api.adminUpdateUserStatus(id, UpdateUserStatusRequestDto(isActive)) }
@@ -14,6 +17,8 @@ class AdminRepository(private val api: GoScrapApi) {
         runCatching { api.adminAgentRequests(status) }
     suspend fun getAgentRequest(id: String): Result<AgentRegistrationRequestDto> =
         runCatching { api.adminAgentRequestDetail(id) }
+    suspend fun getAgentRequestDocuments(id: String): Result<AgentSignedDocsResponseDto> =
+        runCatching { api.adminAgentRequestDocuments(id) }
     suspend fun approveAgentRequest(id: String): Result<ApproveAgentResponseDto> =
         runCatching { api.adminApproveAgentRequest(id) }
     suspend fun rejectAgentRequest(id: String, reason: String): Result<AgentRegistrationRequestDto> =

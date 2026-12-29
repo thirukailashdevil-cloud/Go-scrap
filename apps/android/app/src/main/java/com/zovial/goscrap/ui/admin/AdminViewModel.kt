@@ -15,17 +15,21 @@ data class AdminUiState(
     val dashboard: AdminDashboardDto = AdminDashboardDto(),
     val pickups: List<PickupDto> = emptyList(),
     val users: List<UserDto> = emptyList(),
+    val agentsSummary: List<AgentSummaryDto> = emptyList(),
     val materials: List<MaterialDto> = emptyList(),
     val complaints: List<ComplaintDto> = emptyList(),
     val auditLogs: List<AuditLogDto> = emptyList(),
     val agentRequests: List<AgentRegistrationRequestDto> = emptyList(),
     val selectedAgentRequest: AgentRegistrationRequestDto? = null,
+    val selectedRequestDocs: AgentSignedDocsResponseDto? = null,
+    val isLoadingDocs: Boolean = false,
     val notifications: List<NotificationDto> = emptyList(),
     val error: String? = null,
     val successMessage: String? = null,
 ) {
     val agents: List<UserDto> get() = users.filter { it.role == "PICKUP_AGENT" && it.isActive }
-    val pendingAgentRequestsCount: Int get() = agentRequests.count { it.status == "PENDING" }
+    val pendingAgentRequestsCount: Int
+        get() = agentRequests.count { it.status in listOf("PENDING", "SUBMITTED", "UNDER_REVIEW") }
 }
 
 class AdminViewModel(private val container: AppContainer) : ViewModel() {
@@ -38,6 +42,7 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
             val dash = container.adminRepository.getDashboard().getOrDefault(_uiState.value.dashboard)
             val pickups = container.pickupRepository.fetchAllPickups().getOrDefault(_uiState.value.pickups)
             val users = container.adminRepository.listUsers().getOrDefault(_uiState.value.users)
+            val agentsSummary = container.adminRepository.listAgentsSummary().getOrDefault(_uiState.value.agentsSummary)
             val materials = container.catalogRepository.getMaterials(all = true).getOrDefault(_uiState.value.materials)
             val complaints = container.pickupRepository.listAllComplaints().getOrDefault(_uiState.value.complaints)
             val logs = container.adminRepository.listAuditLogs(50).getOrDefault(_uiState.value.auditLogs)
@@ -49,6 +54,7 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
                 dashboard = dash,
                 pickups = pickups,
                 users = users,
+                agentsSummary = agentsSummary,
                 materials = materials,
                 complaints = complaints,
                 auditLogs = logs,
@@ -58,9 +64,9 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun assignAgent(pickupId: String, agentId: String) {
+    fun assignAgent(pickupId: String, agentId: String, note: String? = null) {
         viewModelScope.launch {
-            container.pickupRepository.assignPickup(pickupId, agentId)
+            container.pickupRepository.assignPickup(pickupId, agentId, note?.trim()?.takeIf { it.isNotBlank() })
                 .onSuccess {
                     _uiState.value = _uiState.value.copy(successMessage = "Agent assigned.")
                     refreshAll()
@@ -69,6 +75,26 @@ class AdminViewModel(private val container: AppContainer) : ViewModel() {
                     _uiState.value = _uiState.value.copy(error = PbHelpers.parseErrorMessage(err, "Assignment failed"))
                 }
         }
+    }
+
+    fun loadAgentRequestDocuments(requestId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoadingDocs = true, selectedRequestDocs = null, error = null)
+            container.adminRepository.getAgentRequestDocuments(requestId)
+                .onSuccess { docs ->
+                    _uiState.value = _uiState.value.copy(isLoadingDocs = false, selectedRequestDocs = docs)
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoadingDocs = false,
+                        error = PbHelpers.parseErrorMessage(err, "Could not load private documents"),
+                    )
+                }
+        }
+    }
+
+    fun clearSelectedRequestDocs() {
+        _uiState.value = _uiState.value.copy(selectedRequestDocs = null, isLoadingDocs = false)
     }
 
     fun createAgent(name: String, email: String, phone: String, password: String) {

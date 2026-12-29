@@ -119,6 +119,7 @@ model User {
   complaintsFiled       Complaint[]           @relation("UserComplaints")
   complaintsResolved    Complaint[]           @relation("AdminResolvedComplaints")
   notifications         Notification[]
+  passwordResetTokens   PasswordResetToken[]
   auditLogs             AuditLog[]
   chatParticipants      ChatParticipant[]
   chatMessagesSent      ChatMessage[]
@@ -366,6 +367,7 @@ model Pickup {
   review        Review?
   complaints    Complaint[]
   conversations ChatConversation[]
+  assignmentHistory PickupAssignmentHistory[]
 
   @@index([customerId, status])
   @@index([assignedAgentId, status])
@@ -674,13 +676,23 @@ model AgentRegistrationRequest {
   email              String
   phone              String
   passwordHash       String?            @map("password_hash")
+  dateOfBirth        String?            @map("date_of_birth")
   addressLine1       String?            @map("address_line_1")
+  currentAddress     String?            @map("current_address")
+  aadhaarAddress     String?            @map("aadhaar_address")
+  aadhaarMasked      String?            @map("aadhaar_masked")
   city               String?
   state              String?
   pincode            String?
   vehicleInfo        String?            @map("vehicle_info")
   governmentIdNumber String?            @map("government_id_number")
+  profilePhotoKey    String?            @map("profile_photo_key")
+  aadhaarDocKey      String?            @map("aadhaar_doc_key")
+  panDocKey          String?            @map("pan_doc_key")
+  drivingLicenseDocKey String?          @map("driving_license_doc_key")
+  fcmToken           String?            @map("fcm_token")
   documentUrlsJson   Json?              @map("document_urls_json")
+  approvalHistoryJson Json?             @map("approval_history_json")
   applicationDetails String?            @map("application_details")
   status             AgentRequestStatus @default(PENDING)
   emailVerified      Boolean            @default(false) @map("email_verified")
@@ -700,4 +712,36 @@ model AgentRegistrationRequest {
   @@index([status, submittedAt])
   @@index([email, status])
   @@map("agent_registration_requests")
+}
+
+model PasswordResetToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  email       String
+  codeHash    String    @map("code_hash")
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5) @map("max_attempts")
+  expiresAt   DateTime  @map("expires_at")
+  usedAt      DateTime? @map("used_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, createdAt])
+  @@map("password_reset_tokens")
+}
+
+model PickupAssignmentHistory {
+  id              String   @id @default(uuid()) @db.Uuid
+  pickupId        String   @map("pickup_id") @db.Uuid
+  previousAgentId String?  @map("previous_agent_id") @db.Uuid
+  newAgentId      String   @map("new_agent_id") @db.Uuid
+  assignedById    String   @map("assigned_by_id") @db.Uuid
+  reason          String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  pickup Pickup @relation(fields: [pickupId], references: [id], onDelete: Cascade)
+
+  @@index([pickupId])
+  @@map("pickup_assignment_history")
 }

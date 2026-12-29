@@ -276,6 +276,10 @@ export class PickupsService {
       throw new BadRequestException('Selected user is not an active Pickup Agent');
     }
 
+    const previousAgentId = pickup.assignedAgentId;
+    const isReassignment = Boolean(previousAgentId && previousAgentId !== agent.id);
+    const reason = dto.note?.trim() || (isReassignment ? `Reassigned to ${agent.fullName}` : `Assigned to ${agent.fullName}`);
+
     const updated = await this.prisma.pickup.update({
       where: { id: pickupId },
       data: {
@@ -287,12 +291,26 @@ export class PickupsService {
             fromStatus: pickup.status,
             toStatus: PickupStatus.ASSIGNED,
             changedById: adminId,
-            note: dto.note?.trim() || `Assigned to ${agent.fullName}`,
+            note: reason,
           },
         },
       },
       include: PICKUP_DETAIL_INCLUDE,
     });
+
+    if ((this.prisma as any).pickupAssignmentHistory?.create) {
+      await (this.prisma as any).pickupAssignmentHistory
+        .create({
+          data: {
+            pickupId: pickup.id,
+            previousAgentId: previousAgentId ?? null,
+            newAgentId: agent.id,
+            assignedById: adminId,
+            reason,
+          },
+        })
+        .catch(() => undefined);
+    }
 
     await this.chat.getOrCreatePickupConversation(
       pickup.id,
@@ -301,10 +319,22 @@ export class PickupsService {
       `Pickup ${pickup.pickupCode}`,
     );
 
+    if (isReassignment && previousAgentId) {
+      await this.notifications
+        .notifyUser({
+          userId: previousAgentId,
+          type: NotificationType.AGENT_ASSIGNED,
+          title: `Pickup ${pickup.pickupCode} reassigned`,
+          body: `This pickup has been reassigned to another agent.${dto.note?.trim() ? ` Reason: ${dto.note.trim()}` : ''}`,
+          data: { pickupId: pickup.id, reassigned: 'true' },
+        })
+        .catch(() => undefined);
+    }
+
     await this.notifications.notifyUser({
       userId: agent.id,
       type: NotificationType.AGENT_ASSIGNED,
-      title: `Assigned pickup ${pickup.pickupCode}`,
+      title: isReassignment ? `Reassigned pickup ${pickup.pickupCode}` : `Assigned pickup ${pickup.pickupCode}`,
       body: `${pickup.addressSnapshot} (${pickup.timeWindowLabel})`,
       data: { pickupId: pickup.id },
     });
@@ -312,17 +342,21 @@ export class PickupsService {
     await this.notifications.notifyUser({
       userId: pickup.customerId,
       type: NotificationType.AGENT_ASSIGNED,
-      title: `Agent assigned to ${pickup.pickupCode}`,
+      title: isReassignment ? `New agent assigned to ${pickup.pickupCode}` : `Agent assigned to ${pickup.pickupCode}`,
       body: `${agent.fullName} is assigned for ${pickup.timeWindowLabel}`,
       data: { pickupId: pickup.id },
     });
 
     await this.audit.log({
       actorId: adminId,
-      action: 'ASSIGN_PICKUP_AGENT',
+      action: isReassignment ? 'REASSIGN_PICKUP_AGENT' : 'ASSIGN_PICKUP_AGENT',
       entityType: 'pickups',
       entityId: pickup.id,
-      metadata: { agentId: agent.id },
+      metadata: {
+        previousAgentId: previousAgentId ?? null,
+        agentId: agent.id,
+        reason,
+      },
     });
 
     return updated;
@@ -357,6 +391,13 @@ export class PickupsService {
       body: 'Your pickup agent has accepted the request and will arrive in your time slot.',
       data: { pickupId: pickup.id },
     });
+
+    await this.notifyAdmins(
+      NotificationType.PICKUP_ACCEPTED,
+      `Pickup ${pickup.pickupCode} accepted`,
+      `${updated.assignedAgent?.fullName ?? 'Agent'} accepted pickup ${pickup.pickupCode}.`,
+      { pickupId: pickup.id },
+    );
 
     return updated;
   }
@@ -393,6 +434,13 @@ export class PickupsService {
       body: 'Your pickup agent has arrived and started the doorstep collection.',
       data: { pickupId: pickup.id },
     });
+
+    await this.notifyAdmins(
+      NotificationType.PICKUP_STARTED,
+      `Pickup ${pickup.pickupCode} in progress`,
+      `${updated.assignedAgent?.fullName ?? 'Agent'} started pickup ${pickup.pickupCode}.`,
+      { pickupId: pickup.id },
+    );
 
     return updated;
   }
@@ -494,6 +542,13 @@ export class PickupsService {
       body: 'Thank you for recycling with GoScrap! Rate your pickup experience.',
       data: { pickupId: pickup.id },
     });
+
+    await this.notifyAdmins(
+      NotificationType.PICKUP_COMPLETED,
+      `Pickup ${pickup.pickupCode} completed`,
+      `${updated.assignedAgent?.fullName ?? 'Agent'} completed pickup ${pickup.pickupCode}.`,
+      { pickupId: pickup.id },
+    );
 
     return updated;
   }
@@ -677,5 +732,24 @@ export class PickupsService {
       throw new ForbiddenException('Pickup is not assigned to this agent');
     }
     return pickup;
+  }
+
+  private async notifyAdmins(
+    type: NotificationType,
+    title: string,
+    body: string,
+    data: Record<string, string>,
+  ) {
+    const admins = await this.prisma.user
+      .findMany({
+        where: { role: UserRole.ADMIN, isActive: true },
+        select: { id: true },
+      })
+      .catch(() => []);
+    for (const admin of admins) {
+      await this.notifications
+        .notifyUser({ userId: admin.id, type, title, body, data })
+        .catch(() => undefined);
+    }
   }
 }

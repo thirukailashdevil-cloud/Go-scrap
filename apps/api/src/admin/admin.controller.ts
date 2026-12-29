@@ -41,8 +41,13 @@ export class AdminController {
   }
 
   @Get('users')
-  listUsers(@Query('role') role?: UserRole) {
-    return this.adminService.listUsers(role);
+  listUsers(@Query('role') role?: UserRole, @Query('q') q?: string) {
+    return this.adminService.listUsers(role, q);
+  }
+
+  @Get('agents/summary')
+  agentsSummary() {
+    return this.adminService.getAgentsSummary();
   }
 
   @Post('users')
@@ -75,6 +80,11 @@ export class AdminController {
   @Get('agent-requests/:id')
   getAgentRequest(@Param('id') id: string) {
     return this.agentRegistrationService.getRequestById(id);
+  }
+
+  @Get('agent-requests/:id/documents')
+  getAgentRequestDocuments(@Param('id') id: string) {
+    return this.agentRegistrationService.getSignedDocumentUrls(id);
   }
 
   @Post('agent-requests/:id/approve')

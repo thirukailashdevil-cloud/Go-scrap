@@ -181,6 +181,50 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /**
+   * Sends a one-shot high-priority FCM push directly to a device token captured before
+   * first login (e.g., Agent registration approval welcome notification).
+   * Returns { delivered: boolean, error?: string } — never claims delivery without FCM acceptance.
+   */
+  async sendDirectTokenPush(params: {
+    token: string;
+    title: string;
+    body: string;
+    data?: Record<string, string>;
+  }): Promise<{ delivered: boolean; error?: string }> {
+    const cleanToken = (params.token || '').trim();
+    if (!cleanToken) {
+      return { delivered: false, error: 'Missing device token' };
+    }
+    if (!this.firebaseApp) {
+      return { delivered: false, error: 'Firebase Admin is not configured' };
+    }
+    try {
+      const admin = await import('firebase-admin');
+      await admin.messaging(this.firebaseApp).send({
+        token: cleanToken,
+        notification: {
+          title: params.title,
+          body: params.body,
+        },
+        data: {
+          ...(params.data ?? {}),
+          title: params.title,
+          body: params.body,
+        },
+        android: {
+          priority: 'high',
+          ttl: 24 * 60 * 60 * 1000,
+        },
+      });
+      return { delivered: true };
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      this.logger.warn(`Direct FCM push failed: ${msg}`);
+      return { delivered: false, error: msg };
+    }
+  }
+
+  /**
    * Sends a silent data-only FCM sync signal (e.g. read or mute sync) strictly
    * to modern devices that handle data-only FCM payloads.
    */

@@ -1,5 +1,6 @@
 package com.zovial.goscrap.ui.auth
 
+import android.net.Uri
 import android.util.Patterns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,9 +21,9 @@ import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val isLoading: Boolean = false,
+    val isUploadingDoc: Boolean = false,
     val error: String? = null,
     val infoMessage: String? = null,
-    val backendStatus: String = "Connecting to GoScrap API...",
     val otpSentForLogin: Boolean = false,
     val otpSentForRegister: Boolean = false,
     val registrationRole: String = "CUSTOMER",
@@ -30,6 +31,15 @@ data class AuthUiState(
     val pendingEmail: String = "",
     val otpResendSecondsLeft: Int = 0,
     val prefillEmail: String = "",
+    val forgotPasswordStep: Int = 0, // 0=idle, 1=code sent, 2=reset success
+    val forgotPasswordEmail: String = "",
+    val forgotPasswordMessage: String? = null,
+    val forgotPasswordError: String? = null,
+    val agentProfilePhotoKey: String? = null,
+    val agentAadhaarDocKey: String? = null,
+    val agentPanDocKey: String? = null,
+    val agentDlDocKey: String? = null,
+    val agentDocUploadStatus: String? = null,
     val agentRequestSubmitted: AgentRegistrationRequestDto? = null,
     val agentStatusResult: AgentRegistrationStatusDto? = null,
 )
@@ -48,19 +58,102 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun verifyBackend() {
-        _uiState.value = _uiState.value.copy(backendStatus = "Connecting to GoScrap API...")
         viewModelScope.launch {
-            container.authRepository.checkHealth()
-                .onSuccess { msg ->
-                    val otpRequired = container.authRepository.isRegistrationOtpRequired()
+            val otpRequired = container.authRepository.isRegistrationOtpRequired()
+            _uiState.value = _uiState.value.copy(registrationOtpRequired = otpRequired)
+        }
+    }
+
+    fun resetForgotPassword() {
+        _uiState.value = _uiState.value.copy(
+            forgotPasswordStep = 0,
+            forgotPasswordEmail = "",
+            forgotPasswordMessage = null,
+            forgotPasswordError = null,
+        )
+    }
+
+    fun sendForgotPasswordCode(email: String) {
+        val cleaned = email.trim()
+        if (!isValidEmail(cleaned)) {
+            _uiState.value = _uiState.value.copy(forgotPasswordError = "Enter a valid email address.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, forgotPasswordError = null, forgotPasswordMessage = null)
+            container.authRepository.forgotPassword(cleaned)
+                .onSuccess { res ->
                     _uiState.value = _uiState.value.copy(
-                        backendStatus = "Connected: $msg",
-                        registrationOtpRequired = otpRequired,
+                        isLoading = false,
+                        forgotPasswordStep = 1,
+                        forgotPasswordEmail = cleaned,
+                        forgotPasswordMessage = res.message.ifBlank { "Reset code sent to $cleaned." },
                     )
                 }
                 .onFailure { err ->
                     _uiState.value = _uiState.value.copy(
-                        backendStatus = "Backend unreachable (${err.message ?: "check internet / server"})",
+                        isLoading = false,
+                        forgotPasswordError = PbHelpers.parseErrorMessage(err, "Could not send reset code."),
+                    )
+                }
+        }
+    }
+
+    fun submitPasswordReset(email: String, code: String, newPassword: String, confirmPassword: String) {
+        val cleanedEmail = email.trim()
+        val cleanedCode = code.trim()
+        when {
+            !isValidEmail(cleanedEmail) ->
+                _uiState.value = _uiState.value.copy(forgotPasswordError = "Enter a valid email address.")
+            cleanedCode.length != 6 || cleanedCode.any { !it.isDigit() } ->
+                _uiState.value = _uiState.value.copy(forgotPasswordError = "Enter the 6-digit numeric reset code.")
+            newPassword.length < 6 ->
+                _uiState.value = _uiState.value.copy(forgotPasswordError = "New password must be at least 6 characters.")
+            newPassword != confirmPassword ->
+                _uiState.value = _uiState.value.copy(forgotPasswordError = "Passwords do not match.")
+            else -> viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(isLoading = true, forgotPasswordError = null, forgotPasswordMessage = null)
+                container.authRepository.resetPassword(cleanedEmail, cleanedCode, newPassword, confirmPassword)
+                    .onSuccess { res ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            forgotPasswordStep = 2,
+                            forgotPasswordMessage = res.message.ifBlank { "Password reset successfully. Sign in with your new password." },
+                        )
+                    }
+                    .onFailure { err ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            forgotPasswordError = PbHelpers.parseErrorMessage(err, "Password reset failed."),
+                        )
+                    }
+            }
+        }
+    }
+
+    fun uploadAgentDocument(uri: Uri, docType: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isUploadingDoc = true,
+                error = null,
+                agentDocUploadStatus = "Uploading ${docType.replace('_', ' ')}...",
+            )
+            container.authRepository.uploadAgentDocument(uri, docType)
+                .onSuccess { res ->
+                    val current = _uiState.value
+                    _uiState.value = when (docType) {
+                        "profile" -> current.copy(isUploadingDoc = false, agentProfilePhotoKey = res.storageKey, agentDocUploadStatus = "Profile photo uploaded.")
+                        "aadhaar" -> current.copy(isUploadingDoc = false, agentAadhaarDocKey = res.storageKey, agentDocUploadStatus = "Aadhaar document uploaded securely.")
+                        "pan" -> current.copy(isUploadingDoc = false, agentPanDocKey = res.storageKey, agentDocUploadStatus = "PAN document uploaded securely.")
+                        "driving_license" -> current.copy(isUploadingDoc = false, agentDlDocKey = res.storageKey, agentDocUploadStatus = "Driving licence uploaded securely.")
+                        else -> current.copy(isUploadingDoc = false, agentDocUploadStatus = "Document uploaded.")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isUploadingDoc = false,
+                        agentDocUploadStatus = null,
+                        error = PbHelpers.parseErrorMessage(err, "Document upload failed."),
                     )
                 }
         }
@@ -186,12 +279,18 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         password: String,
         confirmPassword: String,
         applicationDetails: String,
+        dateOfBirth: String = "",
+        currentAddress: String = "",
+        aadhaarAddress: String = "",
+        aadhaarNumber: String = "",
+        vehicleInfo: String = "",
         onCustomerSuccess: (UserRole) -> Unit,
     ) {
         val cleanedName = name.trim()
         val cleanedEmail = email.trim()
         val cleanedPhone = phone.trim()
         val phoneDigits = cleanedPhone.filter { it.isDigit() }
+        val st = _uiState.value
         when {
             cleanedName.length < 2 ->
                 _uiState.value = _uiState.value.copy(error = "Full name must be at least 2 characters.")
@@ -218,6 +317,15 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                         password = password,
                         confirmPassword = confirmPassword,
                         applicationDetails = applicationDetails,
+                        dateOfBirth = dateOfBirth,
+                        currentAddress = currentAddress,
+                        aadhaarAddress = aadhaarAddress,
+                        aadhaarNumber = aadhaarNumber,
+                        vehicleInfo = vehicleInfo,
+                        profilePhotoKey = st.agentProfilePhotoKey,
+                        aadhaarDocKey = st.agentAadhaarDocKey,
+                        panDocKey = st.agentPanDocKey,
+                        drivingLicenseDocKey = st.agentDlDocKey,
                     ).onSuccess { req ->
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
@@ -329,6 +437,11 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         confirmPassword: String,
         applicationDetails: String,
         otp: String,
+        dateOfBirth: String = "",
+        currentAddress: String = "",
+        aadhaarAddress: String = "",
+        aadhaarNumber: String = "",
+        vehicleInfo: String = "",
         onCustomerSuccess: (UserRole) -> Unit,
     ) {
         val cleanedOtp = otp.trim()
@@ -336,6 +449,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.value = _uiState.value.copy(error = "Enter the 6-digit numeric OTP from your email.")
             return
         }
+        val st = _uiState.value
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null, infoMessage = null)
             if (role == "PICKUP_AGENT") {
@@ -347,6 +461,15 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                     confirmPassword = confirmPassword,
                     applicationDetails = applicationDetails,
                     otp = cleanedOtp,
+                    dateOfBirth = dateOfBirth,
+                    currentAddress = currentAddress,
+                    aadhaarAddress = aadhaarAddress,
+                    aadhaarNumber = aadhaarNumber,
+                    vehicleInfo = vehicleInfo,
+                    profilePhotoKey = st.agentProfilePhotoKey,
+                    aadhaarDocKey = st.agentAadhaarDocKey,
+                    panDocKey = st.agentPanDocKey,
+                    drivingLicenseDocKey = st.agentDlDocKey,
                 ).onSuccess { req ->
                     cooldownJob?.cancel()
                     _uiState.value = _uiState.value.copy(
@@ -422,6 +545,11 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
             otpSentForRegister = false,
             pendingEmail = "",
             otpResendSecondsLeft = 0,
+            agentProfilePhotoKey = null,
+            agentAadhaarDocKey = null,
+            agentPanDocKey = null,
+            agentDlDocKey = null,
+            agentDocUploadStatus = null,
             agentRequestSubmitted = null,
             agentStatusResult = null,
             error = null,

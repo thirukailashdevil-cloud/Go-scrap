@@ -14,6 +14,8 @@ import com.zovial.goscrap.data.remote.GoScrapApi
 import com.zovial.goscrap.data.remote.dto.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.tasks.await
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class AuthRepository(
     private val context: Context,
@@ -102,6 +104,34 @@ class AuthRepository(
         resp.user
     }
 
+    suspend fun forgotPassword(email: String): Result<MessageResponseDto> = runCatching {
+        api.forgotPassword(ForgotPasswordRequestDto(email = email.trim()))
+    }
+
+    suspend fun resetPassword(
+        email: String,
+        code: String,
+        newPassword: String,
+        confirmPassword: String,
+    ): Result<MessageResponseDto> = runCatching {
+        api.resetPassword(
+            ResetPasswordRequestDto(
+                email = email.trim(),
+                code = code.trim(),
+                newPassword = newPassword,
+                confirmPassword = confirmPassword,
+            ),
+        )
+    }
+
+    suspend fun uploadAgentDocument(uri: Uri, docType: String): Result<AgentDocUploadResponseDto> =
+        runCatching {
+            val part = PbHelpers.uriToMultipart(context, uri, "file", "${docType}.jpg")
+                ?: error("Could not read selected document.")
+            val typeBody = docType.toRequestBody("text/plain".toMediaType())
+            api.uploadAgentDocument(part, typeBody)
+        }
+
     suspend fun verifyAgentAndSubmitRequest(
         fullName: String,
         email: String,
@@ -110,6 +140,15 @@ class AuthRepository(
         confirmPassword: String,
         applicationDetails: String?,
         otp: String,
+        dateOfBirth: String? = null,
+        currentAddress: String? = null,
+        aadhaarAddress: String? = null,
+        aadhaarNumber: String? = null,
+        vehicleInfo: String? = null,
+        profilePhotoKey: String? = null,
+        aadhaarDocKey: String? = null,
+        panDocKey: String? = null,
+        drivingLicenseDocKey: String? = null,
     ): Result<AgentRegistrationRequestDto> = runCatching {
         if (password != confirmPassword) {
             error("Password and Confirm Password do not match.")
@@ -127,14 +166,28 @@ class AuthRepository(
         )
         val token = otpResp.verificationToken?.takeIf { it.isNotBlank() }
             ?: error("OTP verification did not produce an agent verification token.")
+        val fcmToken = fetchFcmTokenOrNull()
         api.submitAgentRegistrationRequest(
             CreateAgentRequestDto(
                 fullName = fullName.trim(),
                 email = email.trim(),
                 phone = phone.trim(),
                 password = password,
+                confirmPassword = confirmPassword,
+                dateOfBirth = dateOfBirth?.trim()?.takeIf { it.isNotBlank() },
+                addressLine1 = currentAddress?.trim()?.takeIf { it.isNotBlank() },
+                currentAddress = currentAddress?.trim()?.takeIf { it.isNotBlank() },
+                aadhaarAddress = aadhaarAddress?.trim()?.takeIf { it.isNotBlank() },
+                aadhaarNumber = aadhaarNumber?.trim()?.takeIf { it.isNotBlank() },
+                vehicleInfo = vehicleInfo?.trim()?.takeIf { it.isNotBlank() },
+                profilePhotoKey = profilePhotoKey?.takeIf { it.isNotBlank() },
+                aadhaarDocKey = aadhaarDocKey?.takeIf { it.isNotBlank() },
+                panDocKey = panDocKey?.takeIf { it.isNotBlank() },
+                drivingLicenseDocKey = drivingLicenseDocKey?.takeIf { it.isNotBlank() },
+                fcmToken = fcmToken,
                 applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
                 verificationToken = token,
+                termsAccepted = true,
             ),
         )
     }
@@ -146,17 +199,40 @@ class AuthRepository(
         password: String,
         confirmPassword: String,
         applicationDetails: String?,
+        dateOfBirth: String? = null,
+        currentAddress: String? = null,
+        aadhaarAddress: String? = null,
+        aadhaarNumber: String? = null,
+        vehicleInfo: String? = null,
+        profilePhotoKey: String? = null,
+        aadhaarDocKey: String? = null,
+        panDocKey: String? = null,
+        drivingLicenseDocKey: String? = null,
     ): Result<AgentRegistrationRequestDto> = runCatching {
         if (password != confirmPassword) {
             error("Password and Confirm Password do not match.")
         }
+        val fcmToken = fetchFcmTokenOrNull()
         api.submitAgentRegistrationRequest(
             CreateAgentRequestDto(
                 fullName = fullName.trim(),
                 email = email.trim(),
                 phone = phone.trim(),
                 password = password,
+                confirmPassword = confirmPassword,
+                dateOfBirth = dateOfBirth?.trim()?.takeIf { it.isNotBlank() },
+                addressLine1 = currentAddress?.trim()?.takeIf { it.isNotBlank() },
+                currentAddress = currentAddress?.trim()?.takeIf { it.isNotBlank() },
+                aadhaarAddress = aadhaarAddress?.trim()?.takeIf { it.isNotBlank() },
+                aadhaarNumber = aadhaarNumber?.trim()?.takeIf { it.isNotBlank() },
+                vehicleInfo = vehicleInfo?.trim()?.takeIf { it.isNotBlank() },
+                profilePhotoKey = profilePhotoKey?.takeIf { it.isNotBlank() },
+                aadhaarDocKey = aadhaarDocKey?.takeIf { it.isNotBlank() },
+                panDocKey = panDocKey?.takeIf { it.isNotBlank() },
+                drivingLicenseDocKey = drivingLicenseDocKey?.takeIf { it.isNotBlank() },
+                fcmToken = fcmToken,
                 applicationDetails = applicationDetails?.trim()?.takeIf { it.isNotBlank() },
+                termsAccepted = true,
             ),
         )
     }

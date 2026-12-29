@@ -67,6 +67,51 @@ export class CreateAgentRequestDto {
   @IsString()
   governmentIdNumber?: string;
 
+  @ApiPropertyOptional({ example: '1995-08-15' })
+  @IsOptional()
+  @IsString()
+  dateOfBirth?: string;
+
+  @ApiPropertyOptional({ example: '12 Anna Salai, Chennai' })
+  @IsOptional()
+  @IsString()
+  currentAddress?: string;
+
+  @ApiPropertyOptional({ example: '12 Anna Salai, Chennai (as per Aadhaar)' })
+  @IsOptional()
+  @IsString()
+  aadhaarAddress?: string;
+
+  @ApiPropertyOptional({ description: 'Raw Aadhaar last 4 or full digits — masked immediately, never stored raw.' })
+  @IsOptional()
+  @IsString()
+  aadhaarNumber?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  profilePhotoKey?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  aadhaarDocKey?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  panDocKey?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  drivingLicenseDocKey?: string;
+
+  @ApiPropertyOptional({ description: 'Applicant device FCM token for pre-first-login approval welcome push.' })
+  @IsOptional()
+  @IsString()
+  fcmToken?: string;
+
   @ApiPropertyOptional({ type: [String] })
   @IsOptional()
   @IsArray()

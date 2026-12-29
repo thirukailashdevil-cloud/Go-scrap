@@ -16,10 +16,12 @@ import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorat
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import {
   AdminLoginDto,
+  ForgotPasswordDto,
   LoginDto,
   LogoutDto,
   RefreshTokenDto,
   RegisterDto,
+  ResetPasswordDto,
   SendOtpDto,
   UpdateFcmTokenDto,
   UpdateProfileDto,
@@ -81,6 +83,16 @@ export class AuthController {
   @Post('refresh')
   refresh(@Body() dto: RefreshTokenDto) {
     return this.authService.refresh(dto);
+  }
+
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto.email, dto.code, dto.newPassword);
   }
 
   @ApiBearerAuth()

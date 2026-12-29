@@ -29,6 +29,16 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
   const mockChatService = {
     emitToUser: jest.fn(),
   } as any;
+  const mockStorage = {
+    savePrivateFile: jest.fn().mockResolvedValue({
+      storageKey: 'agent-kyc/aadhaar/test.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 1024,
+    }),
+    createSignedUrl: jest
+      .fn()
+      .mockResolvedValue('https://signed.example.com/doc?token=short'),
+  } as any;
 
   function makeService(prismaMock: any) {
     return new AgentRegistrationService(
@@ -39,6 +49,7 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
       mockAudit,
       mockEmailService,
       mockChatService,
+      mockStorage,
     );
   }
 
@@ -64,6 +75,7 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
       mockAudit,
       mockEmailService,
       mockChatService,
+      mockStorage,
     );
 
     await expect(
@@ -192,7 +204,8 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
           status: currentStatus,
         })),
         updateMany: jest.fn(async ({ where }: any) => {
-          if (currentStatus !== where.status) return { count: 0 };
+          const allowed = where.status?.in ?? [where.status];
+          if (!allowed.includes(currentStatus)) return { count: 0 };
           currentStatus = AgentRequestStatus.APPROVED;
           return { count: 1 };
         }),
@@ -341,5 +354,55 @@ describe('AgentRegistrationService Onboarding & Approval', () => {
     const res = await service.approveRequest('admin-1', 'req-p1');
     expect(res.agentUser.role).toBe(UserRole.PICKUP_AGENT);
     expect(res.agentUser.isEmailVerified).toBe(false);
+    expect(mockNotifications.notifyUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'agent-p1',
+        title: 'Welcome to GoScrap!',
+        body: 'Your GoScrap Agent account has been created successfully. Welcome to GoScrap! You can now log in and start receiving pickup assignments.',
+      }),
+    );
+  });
+
+  it('masks Aadhaar numbers and returns short-lived signed document URLs', async () => {
+    const prisma: any = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      agentRegistrationRequest: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'req-kyc',
+          aadhaarMasked: 'XXXX-XXXX-9012',
+          profilePhotoKey: 'agent-kyc/profile/p.jpg',
+          aadhaarDocKey: 'agent-kyc/aadhaar/a.jpg',
+          panDocKey: null,
+          drivingLicenseDocKey: null,
+        }),
+        create: jest.fn().mockImplementation(async ({ data }: any) => ({
+          id: 'req-kyc',
+          ...data,
+          submittedAt: new Date(),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        })),
+      },
+    };
+    const service = makeService(prisma);
+    const created = await service.submitRequest({
+      fullName: 'KYC Applicant',
+      email: 'kyc@example.com',
+      phone: '+919876543211',
+      password: 'Password@123',
+      aadhaarNumber: '1234 5678 9012',
+      aadhaarDocKey: 'agent-kyc/aadhaar/a.jpg',
+    });
+    expect(created.aadhaarMasked).toBe('XXXX-XXXX-9012');
+    expect((created as any).aadhaarNumber).toBeUndefined();
+
+    const signed = await service.getSignedDocumentUrls('req-kyc');
+    expect(signed.expiresInSeconds).toBe(300);
+    expect(signed.aadhaarDocUrl).toContain('signed.example.com');
+    expect(signed.panDocUrl).toBeNull();
   });
 });

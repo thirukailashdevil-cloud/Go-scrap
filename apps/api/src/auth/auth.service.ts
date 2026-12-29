@@ -721,6 +721,119 @@ export class AuthService {
     );
   }
 
+  async forgotPassword(rawEmail: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    // Always return a generic OK message to avoid leaking account existence.
+    if (!user || !user.isActive) {
+      return {
+        ok: true,
+        message: 'If an active account matches that email, a password reset code has been sent.',
+      };
+    }
+
+    const now = new Date();
+    const expiresMinutes = 10;
+    const expiresAt = new Date(now.getTime() + expiresMinutes * 60 * 1000);
+    const plainCode = String(randomInt(100000, 1000000));
+    const secret = this.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret');
+    const codeHash = createHmac('sha256', secret)
+      .update(`${email}:RESET:${plainCode}`)
+      .digest('hex');
+
+    await this.prisma.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: now },
+    });
+
+    const record = await this.prisma.passwordResetToken.create({
+      data: {
+        userId: user.id,
+        email,
+        codeHash,
+        expiresAt,
+      },
+    });
+
+    try {
+      await this.emailService.sendPasswordResetEmail({
+        to: email,
+        code: plainCode,
+        recipientName: user.fullName,
+        expiresMinutes,
+      });
+    } catch (err) {
+      await this.prisma.passwordResetToken.delete({ where: { id: record.id } }).catch(() => undefined);
+      throw err;
+    }
+
+    return {
+      ok: true,
+      message: `A 6-digit password reset code has been sent to ${email}.`,
+    };
+  }
+
+  async resetPassword(rawEmail: string, rawCode: string, newPassword: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    const code = (rawCode || '').trim();
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException('New password must be at least 6 characters.');
+    }
+
+    const now = new Date();
+    const record = await this.prisma.passwordResetToken.findFirst({
+      where: { email, usedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!record) {
+      throw new BadRequestException('No active reset code found. Request a new code.');
+    }
+    if (record.expiresAt.getTime() <= now.getTime()) {
+      throw new BadRequestException('Reset code has expired. Request a new code.');
+    }
+    if (record.attempts >= record.maxAttempts) {
+      throw new HttpException('Maximum reset attempts exceeded. Request a new code.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    const secret = this.config.get<string>('JWT_ACCESS_SECRET', 'dev-access-secret');
+    const candidateHash = createHmac('sha256', secret)
+      .update(`${email}:RESET:${code}`)
+      .digest('hex');
+
+    if (!this.otpMatch(record.codeHash, candidateHash)) {
+      await this.prisma.passwordResetToken.update({
+        where: { id: record.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new UnauthorizedException('Incorrect password reset code.');
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await this.prisma.$transaction(async (tx) => {
+      const claim = await tx.passwordResetToken.updateMany({
+        where: { id: record.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (claim.count !== 1) {
+        throw new BadRequestException('Reset code was already used.');
+      }
+      await tx.user.update({
+        where: { id: record.userId },
+        data: { passwordHash, mustReauth: false },
+      });
+      // Invalidate all existing sessions after password change.
+      await tx.refreshToken.updateMany({
+        where: { userId: record.userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+    });
+
+    return {
+      ok: true,
+      message: 'Password updated successfully. Please sign in with your new password.',
+    };
+  }
+
   async logout(userId: string, body?: LogoutDto) {
     const now = new Date();
     if (body?.refreshToken) {

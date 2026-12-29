@@ -151,14 +151,99 @@ data class AdminLoginRequestDto(
 )
 
 @Serializable
+data class ForgotPasswordRequestDto(
+    val email: String,
+)
+
+@Serializable
+data class ResetPasswordRequestDto(
+    val email: String,
+    val code: String,
+    val newPassword: String,
+    val confirmPassword: String? = null,
+)
+
+@Serializable
+data class MessageResponseDto(
+    val ok: Boolean = true,
+    val message: String = "",
+)
+
+@Serializable
+data class AgentDocUploadResponseDto(
+    val ok: Boolean = true,
+    val docType: String = "",
+    val storageKey: String = "",
+    val mimeType: String = "",
+    val sizeBytes: Long = 0,
+)
+
+@Serializable
+data class AgentSignedDocsResponseDto(
+    val expiresInSeconds: Int = 300,
+    val aadhaarMasked: String? = null,
+    val profilePhotoUrl: String? = null,
+    val aadhaarDocUrl: String? = null,
+    val panDocUrl: String? = null,
+    val drivingLicenseDocUrl: String? = null,
+)
+
+@Serializable
+data class AgentApprovalHistoryEntryDto(
+    val action: String = "",
+    val actorId: String? = null,
+    val reason: String? = null,
+    val at: String = "",
+)
+
+@Serializable
+data class AgentSummaryDto(
+    val id: String = "",
+    val goScrapId: String = "",
+    val email: String = "",
+    val fullName: String = "",
+    val phone: String? = null,
+    val avatarUrl: String? = null,
+    val isActive: Boolean = true,
+    val isOnline: Boolean = false,
+    val lastSeenAt: String? = null,
+    val createdAt: String = "",
+    val activeWorkload: Int = 0,
+    val total: Int = 0,
+    val assigned: Int = 0,
+    val accepted: Int = 0,
+    val inProgress: Int = 0,
+    val verified: Int = 0,
+    val completed: Int = 0,
+    val cancelled: Int = 0,
+)
+
+@Serializable
 data class CreateAgentRequestDto(
     val fullName: String,
     val email: String,
     val phone: String,
     val password: String,
+    val confirmPassword: String? = null,
+    val dateOfBirth: String? = null,
+    val addressLine1: String? = null,
+    val currentAddress: String? = null,
+    val aadhaarAddress: String? = null,
+    val aadhaarNumber: String? = null,
+    val city: String? = null,
+    val state: String? = null,
+    val pincode: String? = null,
+    val vehicleInfo: String? = null,
+    val governmentIdNumber: String? = null,
+    val profilePhotoKey: String? = null,
+    val aadhaarDocKey: String? = null,
+    val panDocKey: String? = null,
+    val drivingLicenseDocKey: String? = null,
+    val fcmToken: String? = null,
     val applicationDetails: String? = null,
     val verificationToken: String? = null,
     val otp: String? = null,
+    val termsAccepted: Boolean = true,
 )
 
 @Serializable
@@ -183,12 +268,21 @@ data class AgentRegistrationRequestDto(
     val fullName: String = "",
     val email: String = "",
     val phone: String = "",
+    val dateOfBirth: String? = null,
     val addressLine1: String? = null,
+    val currentAddress: String? = null,
+    val aadhaarAddress: String? = null,
+    val aadhaarMasked: String? = null,
     val city: String? = null,
     val state: String? = null,
     val pincode: String? = null,
     val vehicleInfo: String? = null,
     val governmentIdNumber: String? = null,
+    val hasProfilePhoto: Boolean = false,
+    val hasAadhaarDoc: Boolean = false,
+    val hasPanDoc: Boolean = false,
+    val hasDrivingLicenseDoc: Boolean = false,
+    val approvalHistory: List<AgentApprovalHistoryEntryDto> = emptyList(),
     val documentUrls: List<String> = emptyList(),
     val applicationDetails: String? = null,
     val status: String = "PENDING",
@@ -859,12 +953,15 @@ data class SendMessageRequestDto(
 
 @Serializable
 data class AdminDashboardDto(
+    val totalUsers: Int = 0,
     val totalCustomers: Int = 0,
     val totalAgents: Int = 0,
     val totalPickups: Int = 0,
     val pendingPickups: Int = 0,
+    val assignedPickups: Int = 0,
     val activePickups: Int = 0,
     val completedPickups: Int = 0,
+    val cancelledPickups: Int = 0,
     val openComplaints: Int = 0,
     val pendingAgentRequests: Int = 0,
     val approvedAgentRequests: Int = 0,
