@@ -86,6 +86,8 @@ fun LoginScreen(
     var fpCode by remember { mutableStateOf("") }
     var fpNewPass by remember { mutableStateOf("") }
     var fpConfirmPass by remember { mutableStateOf("") }
+    var fpShowNewPass by remember { mutableStateOf(false) }
+    var fpShowConfirmPass by remember { mutableStateOf(false) }
 
     if (showForgotPasswordDialog) {
         AlertDialog(
@@ -123,7 +125,17 @@ fun LoginScreen(
                                 onValueChange = { fpNewPass = it },
                                 label = { Text("New Password (min 6 chars)") },
                                 singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (fpShowNewPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { fpShowNewPass = !fpShowNewPass }) {
+                                        Icon(
+                                            if (fpShowNewPass) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (fpShowNewPass) "Hide new password" else "Show new password",
+                                            tint = Color(0xFF64748B),
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             OutlinedTextField(
@@ -131,7 +143,17 @@ fun LoginScreen(
                                 onValueChange = { fpConfirmPass = it },
                                 label = { Text("Confirm New Password") },
                                 singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
+                                visualTransformation = if (fpShowConfirmPass) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(onClick = { fpShowConfirmPass = !fpShowConfirmPass }) {
+                                        Icon(
+                                            if (fpShowConfirmPass) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = if (fpShowConfirmPass) "Hide confirm password" else "Show confirm password",
+                                            tint = Color(0xFF64748B),
+                                        )
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -169,6 +191,8 @@ fun LoginScreen(
                             fpCode = ""
                             fpNewPass = ""
                             fpConfirmPass = ""
+                            fpShowNewPass = false
+                            fpShowConfirmPass = false
                             onResetForgotPassword()
                         },
                     ) { Text("Done", color = EcoLeafGreen) }
