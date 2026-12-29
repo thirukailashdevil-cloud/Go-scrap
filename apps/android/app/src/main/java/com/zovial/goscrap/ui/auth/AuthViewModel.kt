@@ -1,5 +1,6 @@
 package com.zovial.goscrap.ui.auth
 
+import android.util.Patterns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zovial.goscrap.core.di.AppContainer
@@ -81,10 +82,17 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         )
     }
 
+    private fun isValidEmail(raw: String): Boolean {
+        val cleaned = raw.trim()
+        return cleaned.isNotBlank() &&
+            !cleaned.contains(' ') &&
+            Patterns.EMAIL_ADDRESS.matcher(cleaned).matches()
+    }
+
     fun sendLoginOtp(email: String) {
         val cleaned = email.trim()
-        if (cleaned.isBlank() || !cleaned.contains("@")) {
-            _uiState.value = _uiState.value.copy(error = "Enter a valid registered email address.")
+        if (!isValidEmail(cleaned)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid email address (e.g. name@example.com).")
             return
         }
         viewModelScope.launch {
@@ -187,8 +195,8 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         when {
             cleanedName.length < 2 ->
                 _uiState.value = _uiState.value.copy(error = "Full name must be at least 2 characters.")
-            cleanedEmail.isBlank() || !cleanedEmail.contains("@") ->
-                _uiState.value = _uiState.value.copy(error = "Enter a valid email address.")
+            !isValidEmail(cleanedEmail) ->
+                _uiState.value = _uiState.value.copy(error = "Enter a valid email address (e.g. name@example.com).")
             phoneDigits.length < 10 ->
                 _uiState.value = _uiState.value.copy(error = "Enter a valid 10-digit mobile number.")
             password.length < 6 ->
@@ -269,8 +277,8 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
         when {
             cleanedName.length < 2 ->
                 _uiState.value = _uiState.value.copy(error = "Full name must be at least 2 characters.")
-            cleanedEmail.isBlank() || !cleanedEmail.contains("@") ->
-                _uiState.value = _uiState.value.copy(error = "Enter a valid email address.")
+            !isValidEmail(cleanedEmail) ->
+                _uiState.value = _uiState.value.copy(error = "Enter a valid email address (e.g. name@example.com).")
             phoneDigits.length < 10 ->
                 _uiState.value = _uiState.value.copy(error = "Enter a valid 10-digit mobile number.")
             password.length < 6 ->
@@ -385,8 +393,8 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
 
     fun checkAgentStatus(email: String) {
         val cleaned = email.trim()
-        if (cleaned.isBlank() || !cleaned.contains("@")) {
-            _uiState.value = _uiState.value.copy(error = "Enter your registered application email.")
+        if (!isValidEmail(cleaned)) {
+            _uiState.value = _uiState.value.copy(error = "Enter a valid registered application email.")
             return
         }
         viewModelScope.launch {

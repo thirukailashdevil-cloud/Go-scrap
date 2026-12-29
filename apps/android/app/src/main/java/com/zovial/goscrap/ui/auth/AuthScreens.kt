@@ -71,7 +71,7 @@ fun LoginScreen(
     onClearMessages: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    var useOtpMode by remember { mutableStateOf(false) }
+    var useOtpMode by remember { mutableStateOf(true) }
     var email by remember(state.prefillEmail) { mutableStateOf(state.prefillEmail) }
     var otp by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -172,7 +172,32 @@ fun LoginScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            // Email & Phone SMS OTP login temporarily disabled — direct GoScrap ID / Email + Password login active.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                FilterChip(
+                    selected = useOtpMode,
+                    onClick = {
+                        useOtpMode = true
+                        onClearMessages()
+                    },
+                    label = { Text("Email OTP") },
+                    leadingIcon = { Icon(Icons.Outlined.MarkEmailRead, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                )
+                Spacer(Modifier.width(10.dp))
+                FilterChip(
+                    selected = !useOtpMode,
+                    onClick = {
+                        useOtpMode = false
+                        onChangeLoginEmail()
+                        onClearMessages()
+                    },
+                    label = { Text("Password") },
+                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = email,
