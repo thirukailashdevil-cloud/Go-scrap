@@ -308,6 +308,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(currentRoute) {
                     if (currentRoute in setOf(Routes.LOGIN, Routes.REGISTER, Routes.REGISTER_CUSTOMER, Routes.REGISTER_AGENT, Routes.ADMIN_AUTH)) {
                         authViewModel.clearError()
+                        authViewModel.verifyBackend()
                     }
                 }
 

@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { OtpPurpose, User, UserRole } from '@prisma/client';
+import { OtpPurpose, Prisma, User, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import {
   createHash,
@@ -657,35 +657,58 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
     const now = new Date();
-    const user = await this.prisma.user.create({
-      data: {
-        email,
-        fullName,
-        phone: cleanedPhone,
-        passwordHash,
-        role: UserRole.CUSTOMER,
-        // Truthful status: OTP is disabled in Phase 1, so email is NOT marked verified.
-        isEmailVerified: false,
-        termsAcceptedAt: dto.termsAccepted ? now : null,
-        isActive: true,
-        isOnline: true,
-        lastSeenAt: now,
-        ...(dto.addressLine1?.trim() && dto.city?.trim() && dto.pincode?.trim()
-          ? {
-              addresses: {
-                create: {
-                  label: 'Home',
-                  addressLine1: dto.addressLine1.trim(),
-                  city: dto.city.trim(),
-                  state: dto.state?.trim() || 'Tamil Nadu',
-                  pincode: dto.pincode.trim(),
-                  isDefault: true,
+    let user: User;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          email,
+          fullName,
+          phone: cleanedPhone,
+          passwordHash,
+          role: UserRole.CUSTOMER,
+          // Truthful status: OTP is disabled in Phase 1, so email is NOT marked verified.
+          isEmailVerified: false,
+          termsAcceptedAt: dto.termsAccepted ? now : null,
+          isActive: true,
+          isOnline: true,
+          lastSeenAt: now,
+          ...(dto.addressLine1?.trim() && dto.city?.trim() && dto.pincode?.trim()
+            ? {
+                addresses: {
+                  create: {
+                    label: 'Home',
+                    addressLine1: dto.addressLine1.trim(),
+                    city: dto.city.trim(),
+                    state: dto.state?.trim() || 'Tamil Nadu',
+                    pincode: dto.pincode.trim(),
+                    isDefault: true,
+                  },
                 },
-              },
-            }
-          : {}),
-      },
-    });
+              }
+            : {}),
+        },
+      });
+    } catch (err: any) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        const target = String((err.meta as any)?.target ?? '').toLowerCase();
+        if (target.includes('phone')) {
+          throw authError(
+            HttpStatus.CONFLICT,
+            'PHONE_ALREADY_REGISTERED',
+            'Mobile number is already registered',
+          );
+        }
+        throw authError(
+          HttpStatus.CONFLICT,
+          'EMAIL_ALREADY_REGISTERED',
+          ALREADY_REGISTERED_MSG,
+        );
+      }
+      throw err;
+    }
 
     await this.upsertDeviceIfProvided(user.id, {
       deviceId: dto.deviceId,
@@ -928,11 +951,19 @@ export class AuthService {
     };
   }
 
-  async resetPassword(rawEmail: string, rawCode: string, newPassword: string) {
-    const email = (rawEmail || '').trim().toLowerCase();
+  async resetPassword(
+    rawEmail: string,
+    rawCode: string,
+    newPassword: string,
+    confirmPassword?: string,
+  ) {
+    const email = normalizeEmail(rawEmail);
     const code = (rawCode || '').trim();
     if (!newPassword || newPassword.length < 6) {
       throw new BadRequestException('New password must be at least 6 characters.');
+    }
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      throw new BadRequestException('Passwords do not match.');
     }
 
     const now = new Date();

@@ -42,6 +42,9 @@ class AuthRepository(
 
     suspend fun isRegistrationOtpRequired(): Boolean = runCatching {
         api.authConfig().registrationOtpRequired
+    }.recoverCatching {
+        kotlinx.coroutines.delay(1500)
+        api.authConfig().registrationOtpRequired
     }.getOrDefault(false)
 
     suspend fun sendOtp(
@@ -54,7 +57,7 @@ class AuthRepository(
         useResendEndpoint: Boolean = false,
     ): Result<SendOtpResponseDto> = runCatching {
         val body = SendOtpRequestDto(
-            email = email.trim(),
+            email = email.trim().lowercase(),
             purpose = purpose,
             fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
             phone = phone?.trim()?.takeIf { it.isNotBlank() },
@@ -77,7 +80,7 @@ class AuthRepository(
         val fcmToken = fetchFcmTokenOrNull()
         val resp = api.verifyOtp(
             VerifyOtpRequestDto(
-                email = email.trim(),
+                email = email.trim().lowercase(),
                 otp = otp.trim(),
                 purpose = purpose,
                 fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
@@ -105,7 +108,7 @@ class AuthRepository(
     }
 
     suspend fun forgotPassword(email: String): Result<MessageResponseDto> = runCatching {
-        api.forgotPassword(ForgotPasswordRequestDto(email = email.trim()))
+        api.forgotPassword(ForgotPasswordRequestDto(email = email.trim().lowercase()))
     }
 
     suspend fun resetPassword(
@@ -116,7 +119,7 @@ class AuthRepository(
     ): Result<MessageResponseDto> = runCatching {
         api.resetPassword(
             ResetPasswordRequestDto(
-                email = email.trim(),
+                email = email.trim().lowercase(),
                 code = code.trim(),
                 newPassword = newPassword,
                 confirmPassword = confirmPassword,
@@ -243,9 +246,11 @@ class AuthRepository(
     suspend fun login(email: String, password: String): Result<UserDto> = runCatching {
         val deviceId = sessionStore.getOrCreateDeviceId()
         val fcmToken = fetchFcmTokenOrNull()
+        val rawId = email.trim()
+        val normalizedId = if (rawId.contains("@")) rawId.lowercase() else rawId
         val resp = api.login(
             LoginRequestDto(
-                email = email.trim(),
+                email = normalizedId,
                 password = password,
                 deviceInfo = deviceName(),
                 deviceId = deviceId,
@@ -293,7 +298,7 @@ class AuthRepository(
         }
         val resp = api.register(
             RegisterRequestDto(
-                email = email.trim(),
+                email = email.trim().lowercase(),
                 password = password,
                 fullName = name.trim(),
                 phone = phone.trim().ifBlank { null },

@@ -552,7 +552,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                 }
             } else {
                 container.authRepository.verifyOtp(
-                    email = email.trim(),
+                    email = normalizeEmail(email),
                     otp = cleanedOtp,
                     purpose = "REGISTER",
                     fullName = name.trim(),
@@ -566,12 +566,24 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
                         otpSentForRegister = false,
                         pendingEmail = "",
                         otpResendSecondsLeft = 0,
+                        error = null,
+                        errorCode = null,
+                        showLoginCtaFromRegister = false,
                     )
                     onCustomerSuccess(UserRole.fromApi(user.role))
                 }.onFailure { err ->
+                    val apiErr = PbHelpers.parseApiError(err, "Registration verification failed")
+                    val isAlreadyReg = apiErr.code == "EMAIL_ALREADY_REGISTERED" || apiErr.statusCode == 409
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
-                        error = PbHelpers.parseErrorMessage(err, "Registration verification failed"),
+                        errorCode = apiErr.code,
+                        error = if (isAlreadyReg) {
+                            "This email address is already registered. Please log in to your existing account."
+                        } else {
+                            apiErr.message
+                        },
+                        showLoginCtaFromRegister = isAlreadyReg,
+                        lastRegisterEmail = if (isAlreadyReg) normalizeEmail(email) else "",
                     )
                 }
             }
@@ -579,7 +591,7 @@ class AuthViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun checkAgentStatus(email: String) {
-        val cleaned = email.trim()
+        val cleaned = normalizeEmail(email)
         if (!isValidEmail(cleaned)) {
             _uiState.value = _uiState.value.copy(error = "Enter a valid registered application email.")
             return

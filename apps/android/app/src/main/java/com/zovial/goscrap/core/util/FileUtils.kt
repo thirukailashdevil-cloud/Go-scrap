@@ -54,9 +54,20 @@ object PbHelpers {
                     }
                 }
             }
-            return ApiErrorInfo(statusCode, null, "Server error ($statusCode)")
+            val friendly = when (statusCode) {
+                502, 503, 504 -> "Server is waking up or temporarily unavailable ($statusCode). Please wait a few seconds and try again."
+                429 -> "Too many requests. Please wait a moment and try again."
+                else -> "Server error ($statusCode)"
+            }
+            return ApiErrorInfo(statusCode, null, friendly)
         }
-        return ApiErrorInfo(0, null, error.message?.takeIf { it.isNotBlank() } ?: fallback)
+        val msg = when (error) {
+            is java.net.SocketTimeoutException -> "Connection timed out while contacting the server. It may be waking up — please try again."
+            is java.net.UnknownHostException -> "No internet connection or server unreachable. Please check your network."
+            is java.io.IOException -> error.message?.takeIf { it.isNotBlank() } ?: "Network connection error. Please try again."
+            else -> error.message?.takeIf { it.isNotBlank() } ?: fallback
+        }
+        return ApiErrorInfo(0, null, msg)
     }
 
     fun parseErrorMessage(error: Throwable, fallback: String = "Request failed"): String =

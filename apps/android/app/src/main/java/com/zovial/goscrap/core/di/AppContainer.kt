@@ -123,7 +123,20 @@ class AppContainer(context: Context) {
             if (token.isNotBlank()) {
                 builder.header("Authorization", "Bearer $token")
             }
-            chain.proceed(builder.build())
+            val req = builder.build()
+            var response = chain.proceed(req)
+            // Safe single retry ONLY for idempotent GET/HEAD requests when Render is waking up (502/503/504).
+            val method = req.method.uppercase()
+            if ((method == "GET" || method == "HEAD") && response.code in setOf(502, 503, 504)) {
+                response.close()
+                try {
+                    Thread.sleep(2000L)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                response = chain.proceed(req)
+            }
+            response
         }
         .apply {
             if (BuildConfig.DEBUG) {

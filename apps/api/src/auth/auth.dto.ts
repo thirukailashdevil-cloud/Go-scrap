@@ -354,4 +354,10 @@ export class ResetPasswordDto {
   @IsString()
   @MinLength(6)
   newPassword: string;
+
+  @ApiPropertyOptional({ minLength: 6 })
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  confirmPassword?: string;
 }
