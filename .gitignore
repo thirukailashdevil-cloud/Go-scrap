@@ -36,6 +36,12 @@ apps/android/.idea/
 *.jks
 *.keystore
 google-services.json
+GoogleService-Info.plist
+*.p8
+*.p12
+*.mobileprovision
+iosApp/GoScrap.xcodeproj/
+iosApp/DerivedData/
 
 # OS / Logs
 .DS_Store

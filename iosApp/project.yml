@@ -1,0 +1,45 @@
+name: GoScrap
+options:
+  bundleIdPrefix: com.zovial
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk.git
+    from: "11.0.0"
+targets:
+  GoScrap:
+    type: application
+    platform: iOS
+    sources:
+      - path: GoScrap
+    info:
+      path: GoScrap/Resources/Info.plist
+    entitlements:
+      path: GoScrap/Resources/GoScrap.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.emergent.scrapifypickup.j88y76
+        MARKETING_VERSION: "1.0.6"
+        CURRENT_PROJECT_VERSION: "7"
+        SWIFT_VERSION: "5.10"
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
+        FRAMEWORK_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework
+          - $(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework
+    preBuildScripts:
+      - name: Build KMP GoScrapShared Framework
+        script: |
+          cd "$SRCROOT/../apps/android"
+          ./gradlew :shared:embedAndSignAppleFrameworkForXcode
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - package: Firebase
+        product: FirebaseMessaging
+      - package: Firebase
+        product: FirebaseCore
