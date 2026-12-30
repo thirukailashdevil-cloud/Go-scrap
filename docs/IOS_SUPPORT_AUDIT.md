@@ -149,9 +149,10 @@ No new backend environment variables are required for iOS support. Existing Rend
 | Android baseline (`:app:assembleDebug` on `a1e67ab`) | **PASS** | `50,529,893 bytes`, installed on Motorola Edge 70 Fusion |
 | KMP `:shared` Android compile (`:shared:compileAndroidMain`) | **PASS** | AGP `9.5.3` `com.android.kotlin.multiplatform.library` + Ktor `3.6.3` |
 | KMP `:shared` common unit tests (`:shared:testAndroidHostTest`) | **PASS** | `AuthValidationTest` passed on JVM host (`BUILD SUCCESSFUL`) |
-| Android regression (`:app:assembleDebug` after adding `:shared`) | **PASS** | Zero errors; `:app` completely untouched (`49/49` tasks executed cleanly) |
-| iOS `GoScrapShared.framework` compile (`iosArm64` / `iosSimulatorArm64`) | **BLOCKED (Windows)** | Requires macOS + Xcode 16+ |
-| iOS SwiftUI build, Simulator launch & interactive QA | **BLOCKED (Windows)** | Requires macOS + Xcode 16+ |
+| Android regression (`:app:assembleDebug` after Phase 2 fixes) | **PASS** | Zero errors; `:app` completely untouched |
+| Phase 2 static Swift/Kotlin-Native audit (Windows) | **PASS** | Fixed 3 compile errors (`import Combine`, `import UIKit`, `AuthSession.Companion.shared.from`), fixed `CFBridgingRetain` leak in `AppleKeychainTokenStore`, added `Assets.xcassets` (`LaunchBackground`, `AppIcon`), added offline banner, Customer Notifications + Cancel Pickup, and Admin Assign/Reassign/Reject/Fix/Suspend actions |
+| iOS `GoScrapShared.framework` compile (`iosArm64` / `iosSimulatorArm64`) | **BLOCKED (Windows)** | Host OS is `Microsoft Windows NT 10.0.26300.0`; `xcodebuild`, `xcodegen`, and `swift` are not available |
+| iOS SwiftUI build, Simulator launch & interactive QA | **BLOCKED (Windows)** | Requires macOS + Xcode 16+ + XcodeGen |
 | APNs / FCM iOS device push test | **BLOCKED (Apple Developer / macOS)** | Requires physical iPhone + `.p8` key + `GoogleService-Info.plist` |
 
 *(No iOS compilation or Simulator test results have been fabricated.)*

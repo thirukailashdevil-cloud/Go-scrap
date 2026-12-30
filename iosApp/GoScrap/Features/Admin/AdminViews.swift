@@ -64,6 +64,7 @@ struct AdminPickupsView: View {
     @EnvironmentObject private var appState: GoScrapAppState
     @State private var pickups: [PickupDto] = []
     @State private var agents: [AgentSummaryDto] = []
+    @State private var assignTarget: PickupDto?
 
     var body: some View {
         NavigationStack {
@@ -78,9 +79,44 @@ struct AdminPickupsView: View {
                     if let assigned = pickup.assignedAgent?.fullName {
                         Text("Agent: \(assigned)").font(.caption).foregroundColor(GoScrapTheme.infoBlue)
                     }
+                    if pickup.status != "COMPLETED" && pickup.status != "CANCELLED" {
+                        Button(pickup.assignedAgentId == nil ? "Assign Agent" : "Reassign Agent") {
+                            assignTarget = pickup
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(GoScrapTheme.ecoGreen)
+                    }
                 }
             }
             .navigationTitle("All Pickups")
+            .sheet(item: Binding(
+                get: { assignTarget.map { IdentifiablePickup(dto: $0) } },
+                set: { assignTarget = $0?.dto }
+            )) { wrapper in
+                NavigationStack {
+                    List(agents.filter { $0.isActive }, id: \.id) { agent in
+                        Button {
+                            Task {
+                                _ = try? await appState.sdk.pickups.assign(
+                                    pickupId: wrapper.dto.id,
+                                    agentId: agent.id,
+                                    note: nil
+                                )
+                                assignTarget = nil
+                                await load()
+                            }
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(agent.fullName).font(.headline).foregroundColor(.primary)
+                                Text("Active: \(agent.activeWorkload) · Done: \(agent.completed)")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .navigationTitle("Select Agent")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { assignTarget = nil } } }
+                }
+            }
             .refreshable { await load() }
             .task { await load() }
         }
@@ -92,11 +128,20 @@ struct AdminPickupsView: View {
     }
 }
 
+private struct IdentifiablePickup: Identifiable {
+    let dto: PickupDto
+    var id: String { dto.id }
+}
+
 struct AdminManageView: View {
     @EnvironmentObject private var appState: GoScrapAppState
     @State private var requests: [AgentRegistrationRequestDto] = []
     @State private var agents: [AgentSummaryDto] = []
     @State private var users: [UserDto] = []
+    @State private var rejectTarget: AgentRegistrationRequestDto?
+    @State private var rejectReason = ""
+    @State private var correctionTarget: AgentRegistrationRequestDto?
+    @State private var correctionNotes = ""
 
     var body: some View {
         NavigationStack {
@@ -113,15 +158,23 @@ struct AdminManageView: View {
                             if let masked = req.aadhaarMasked {
                                 Text("Aadhaar: \(masked)").font(.caption2)
                             }
-                            if req.status == "PENDING" {
-                                Button("Approve Agent") {
-                                    Task {
-                                        _ = try? await appState.sdk.admin.approveAgentRequest(requestId: req.id)
-                                        await load()
+                            if req.status == "PENDING" || req.status == "SUBMITTED" || req.status == "UNDER_REVIEW" {
+                                HStack {
+                                    Button("Approve") {
+                                        Task {
+                                            _ = try? await appState.sdk.admin.approveAgentRequest(requestId: req.id)
+                                            await load()
+                                        }
                                     }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(GoScrapTheme.ecoGreen)
+                                    Button("Fix") { correctionNotes = ""; correctionTarget = req }
+                                        .buttonStyle(.bordered)
+                                        .tint(GoScrapTheme.warningAmber)
+                                    Button("Reject") { rejectReason = ""; rejectTarget = req }
+                                        .buttonStyle(.bordered)
+                                        .tint(GoScrapTheme.errorCoral)
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(GoScrapTheme.ecoGreen)
                             }
                         }
                     }
@@ -134,7 +187,16 @@ struct AdminManageView: View {
                                 Text("Active: \(ag.activeWorkload) · Done: \(ag.completed)").font(.caption).foregroundColor(.secondary)
                             }
                             Spacer()
-                            StatusPillView(label: ag.isActive ? "ACTIVE" : "SUSPENDED", color: ag.isActive ? GoScrapTheme.ecoGreen : GoScrapTheme.errorCoral)
+                            Toggle("", isOn: Binding(
+                                get: { ag.isActive },
+                                set: { next in
+                                    Task {
+                                        _ = try? await appState.sdk.admin.updateUserStatus(userId: ag.id, isActive: next)
+                                        await load()
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
                         }
                     }
                 }
@@ -146,12 +208,51 @@ struct AdminManageView: View {
                                 Text("\(u.role) · \(u.email)").font(.caption).foregroundColor(.secondary)
                             }
                             Spacer()
-                            StatusPillView(label: u.isActive ? "ACTIVE" : "SUSPENDED", color: u.isActive ? GoScrapTheme.ecoGreen : GoScrapTheme.errorCoral)
+                            Toggle("", isOn: Binding(
+                                get: { u.isActive },
+                                set: { next in
+                                    Task {
+                                        _ = try? await appState.sdk.admin.updateUserStatus(userId: u.id, isActive: next)
+                                        await load()
+                                    }
+                                }
+                            ))
+                            .labelsHidden()
                         }
                     }
                 }
             }
             .navigationTitle("Manage")
+            .alert("Reject Agent Request", isPresented: Binding(
+                get: { rejectTarget != nil },
+                set: { if !$0 { rejectTarget = nil } }
+            )) {
+                TextField("Rejection reason (required)", text: $rejectReason)
+                Button("Reject", role: .destructive) {
+                    if let target = rejectTarget, rejectReason.trimmingCharacters(in: .whitespaces).count >= 3 {
+                        Task {
+                            _ = try? await appState.sdk.admin.rejectAgentRequest(requestId: target.id, reason: rejectReason)
+                            await load()
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Request Corrections", isPresented: Binding(
+                get: { correctionTarget != nil },
+                set: { if !$0 { correctionTarget = nil } }
+            )) {
+                TextField("Correction instructions", text: $correctionNotes)
+                Button("Send") {
+                    if let target = correctionTarget, correctionNotes.trimmingCharacters(in: .whitespaces).count >= 3 {
+                        Task {
+                            _ = try? await appState.sdk.admin.requestAgentCorrection(requestId: target.id, notes: correctionNotes)
+                            await load()
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
             .refreshable { await load() }
             .task { await load() }
         }

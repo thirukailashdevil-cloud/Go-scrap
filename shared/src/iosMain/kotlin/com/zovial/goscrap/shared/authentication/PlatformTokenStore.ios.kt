@@ -7,8 +7,13 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import platform.CoreFoundation.CFDictionaryAddValue
 import platform.CoreFoundation.CFDictionaryCreateMutable
+import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFMutableDictionaryRef
+import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFTypeRefVar
 import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
@@ -69,38 +74,70 @@ class AppleKeychainTokenStore(
         delete(KEY_USER)
     }
 
-    private fun baseQuery(account: String) =
-        CFDictionaryCreateMutable(null, 0, null, null).apply {
-            CFDictionaryAddValue(this, kSecClass, kSecClassGenericPassword)
-            CFDictionaryAddValue(this, kSecAttrService, CFBridgingRetain(service))
-            CFDictionaryAddValue(this, kSecAttrAccount, CFBridgingRetain(account))
+    private fun withBaseQuery(account: String, block: (CFMutableDictionaryRef) -> Unit) {
+        val serviceRef = CFBridgingRetain(service)
+        val accountRef = CFBridgingRetain(account)
+        val query = CFDictionaryCreateMutable(
+            null,
+            0,
+            kCFTypeDictionaryKeyCallBacks.ptr,
+            kCFTypeDictionaryValueCallBacks.ptr,
+        ) ?: run {
+            if (serviceRef != null) CFRelease(serviceRef)
+            if (accountRef != null) CFRelease(accountRef)
+            return
         }
+        try {
+            CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword)
+            CFDictionaryAddValue(query, kSecAttrService, serviceRef)
+            CFDictionaryAddValue(query, kSecAttrAccount, accountRef)
+            block(query)
+        } finally {
+            CFRelease(query)
+            if (serviceRef != null) CFRelease(serviceRef)
+            if (accountRef != null) CFRelease(accountRef)
+        }
+    }
 
     private fun write(account: String, value: String) {
         delete(account)
         val nsValue = NSString.create(string = value)
         val data = nsValue.dataUsingEncoding(NSUTF8StringEncoding) ?: return
-        val query = baseQuery(account).apply {
-            CFDictionaryAddValue(this, kSecValueData, CFBridgingRetain(data))
-            CFDictionaryAddValue(this, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+        val dataRef = CFBridgingRetain(data)
+        try {
+            withBaseQuery(account) { query ->
+                CFDictionaryAddValue(query, kSecValueData, dataRef)
+                CFDictionaryAddValue(
+                    query,
+                    kSecAttrAccessible,
+                    kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                )
+                SecItemAdd(query as CFDictionaryRef, null)
+            }
+        } finally {
+            if (dataRef != null) CFRelease(dataRef)
         }
-        SecItemAdd(query, null)
     }
 
     private fun read(account: String): String? = memScoped {
-        val query = baseQuery(account).apply {
-            CFDictionaryAddValue(this, kSecReturnData, kCFBooleanTrue)
-            CFDictionaryAddValue(this, kSecMatchLimit, kSecMatchLimitOne)
+        var output: String? = null
+        withBaseQuery(account) { query ->
+            CFDictionaryAddValue(query, kSecReturnData, kCFBooleanTrue)
+            CFDictionaryAddValue(query, kSecMatchLimit, kSecMatchLimitOne)
+            val result = alloc<CFTypeRefVar>()
+            val status = SecItemCopyMatching(query as CFDictionaryRef, result.ptr)
+            if (status == errSecSuccess) {
+                val data = CFBridgingRelease(result.value) as? NSData
+                output = data?.let { NSString.create(data = it, encoding = NSUTF8StringEncoding)?.toString() }
+            }
         }
-        val result = alloc<CFTypeRefVar>()
-        val status = SecItemCopyMatching(query, result.ptr)
-        if (status != errSecSuccess) return null
-        val data = CFBridgingRelease(result.value) as? NSData ?: return null
-        NSString.create(data = data, encoding = NSUTF8StringEncoding)?.toString()
+        output
     }
 
     private fun delete(account: String) {
-        SecItemDelete(baseQuery(account))
+        withBaseQuery(account) { query ->
+            SecItemDelete(query as CFDictionaryRef)
+        }
     }
 
     private companion object {

@@ -126,7 +126,7 @@ struct ProfileView: View {
                     Button("Save Profile") {
                         Task {
                             if let updated = try? await appState.sdk.auth.updateProfile(fullName: fullName, phone: phone) {
-                                appState.session = AuthSession.companion.from(
+                                appState.session = AuthSession.Companion.shared.from(
                                     accessToken: appState.session.accessToken,
                                     refreshToken: appState.session.refreshToken,
                                     user: updated

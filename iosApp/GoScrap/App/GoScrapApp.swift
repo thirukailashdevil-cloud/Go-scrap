@@ -10,19 +10,29 @@ struct GoScrapiOSApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if !appState.session.isLoggedIn {
-                    AuthRootView()
-                } else {
-                    switch appState.session.role {
-                    case .customer:
-                        CustomerRootTabView()
-                    case .pickupAgent:
-                        AgentRootTabView()
-                    case .admin:
-                        AdminRootTabView()
-                    default:
-                        CustomerRootTabView()
+            VStack(spacing: 0) {
+                if !networkMonitor.isOnline {
+                    Text("No internet connection — showing cached state")
+                        .font(.caption.weight(.medium))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(GoScrapTheme.errorCoral)
+                }
+                Group {
+                    if !appState.session.isLoggedIn {
+                        AuthRootView()
+                    } else {
+                        switch appState.session.role {
+                        case .customer:
+                            CustomerRootTabView()
+                        case .pickupAgent:
+                            AgentRootTabView()
+                        case .admin:
+                            AdminRootTabView()
+                        default:
+                            CustomerRootTabView()
+                        }
                     }
                 }
             }

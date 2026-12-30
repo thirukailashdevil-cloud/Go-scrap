@@ -22,7 +22,10 @@ struct CustomerRootTabView: View {
 struct CustomerHomeView: View {
     @EnvironmentObject private var appState: GoScrapAppState
     @State private var pickups: [PickupDto] = []
-    @State private var unreadNotifs = 0
+    @State private var notifications: [NotificationDto] = []
+    @State private var showNotifications = false
+
+    private var unreadNotifs: Int { notifications.filter { !$0.isRead }.count }
 
     var body: some View {
         NavigationStack {
@@ -59,6 +62,19 @@ struct CustomerHomeView: View {
                 }
             }
             .navigationTitle("GoScrap")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showNotifications = true } label: {
+                        Image(systemName: unreadNotifs > 0 ? "bell.badge.fill" : "bell")
+                            .foregroundColor(GoScrapTheme.ecoGreen)
+                    }
+                }
+            }
+            .sheet(isPresented: $showNotifications) {
+                NotificationsSheet(notifications: notifications) {
+                    Task { await load() }
+                }
+            }
             .refreshable { await load() }
             .task { await load() }
         }
@@ -66,8 +82,56 @@ struct CustomerHomeView: View {
 
     private func load() async {
         pickups = (try? await appState.sdk.pickups.myPickups()) ?? []
-        let notifs = (try? await appState.sdk.notifications.list()) ?? []
-        unreadNotifs = notifs.filter { !$0.isRead }.count
+        notifications = (try? await appState.sdk.notifications.list()) ?? []
+    }
+}
+
+struct NotificationsSheet: View {
+    @EnvironmentObject private var appState: GoScrapAppState
+    @Environment(\.dismiss) private var dismiss
+    let notifications: [NotificationDto]
+    let onUpdated: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if notifications.isEmpty {
+                    Text("No notifications yet.").foregroundColor(.secondary)
+                } else {
+                    ForEach(notifications, id: \.id) { notif in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(notif.title).font(.headline)
+                                Spacer()
+                                if !notif.isRead {
+                                    Circle().fill(GoScrapTheme.ecoGreen).frame(width: 8, height: 8)
+                                }
+                            }
+                            Text(notif.body).font(.footnote).foregroundColor(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                        .onTapGesture {
+                            Task {
+                                _ = try? await appState.sdk.notifications.markRead(id: notif.id)
+                                onUpdated()
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Notifications")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Mark All Read") {
+                        Task {
+                            _ = try? await appState.sdk.notifications.markAllRead()
+                            onUpdated()
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -123,6 +187,15 @@ struct CustomerPickupsView: View {
                             Text("Est: \(String(format: "%.1f", p.estimatedTotalWeightKg)) kg · \(p.timeWindowLabel)")
                                 .font(.caption)
                                 .foregroundColor(GoScrapTheme.ecoGreen)
+                            if p.status != "COMPLETED" && p.status != "CANCELLED" {
+                                Button("Cancel Pickup", role: .destructive) {
+                                    Task {
+                                        _ = try? await appState.sdk.pickups.cancel(pickupId: p.id, reason: "Cancelled by customer")
+                                        await load()
+                                    }
+                                }
+                                .font(.caption)
+                            }
                         }
                         .padding(.vertical, 4)
                     }

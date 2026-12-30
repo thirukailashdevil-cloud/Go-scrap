@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import GoScrapShared
 
 struct AuthRootView: View {
